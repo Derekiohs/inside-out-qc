@@ -4,7 +4,7 @@ const vm=require('node:vm');
 const fs=require('node:fs');
 const IOJobs=require('./jobs-model.js');
 const code=fs.readFileSync('team-ui.js','utf8');
-function harness(){
+function harness(activity){
   const callbacks=[];
   const jobs=[
     {id:'a',name:'Assigned <project>',status:'active',dueDate:'2000-01-01',assignedUids:['s'],steps:[{id:'x',text:'Inspect',proof:'check'}],state:{}},
@@ -15,7 +15,7 @@ function harness(){
   const store={user:{uid:'owner',role:'owner'},mode:'firebase',jobsReady:true,jobs:()=>jobs,onChange:fn=>callbacks.push(fn),teamDirectory:async()=>staff};
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const IO={esc,views:{},actions:{},state:{view:'team',params:{}},role:()=>store.user?.role,progressHtml:j=>String(IOJobs.progress(j).total)+' steps',fmtWhen:()=> 'recent',go:(v,p)=>{IO.state.view=v;IO.state.params=p;},render:()=>{}};
-  vm.runInNewContext(code,{window:{IO},IOStore:store,IOJobs});
+  vm.runInNewContext(code,{window:{IO,IOActivity:activity},IOStore:store,IOJobs});
   const view=IO.views.team;
   return {IO,view,store,staff,callbacks};
 }
@@ -53,4 +53,13 @@ test('directory error stays safe and refresh allows retry',async()=>{
   h.view.after();await Promise.resolve();h.view.after();assert.equal(requests,1);
   assert.match(h.view.render({}),/Unable to load/);
   h.IO.actions['team-refresh'](); h.view.after();await Promise.resolve();assert.equal(requests,2);
+});
+
+test('Team integrates the report only on the owner overview',async()=>{
+ const h=harness({enabled:true,memberHtml:()=>'',watchTeam:()=>{},reportHtml:()=>'<div>Weekly report test</div>'});
+ h.view.after();await Promise.resolve();
+ assert.match(h.view.render({}),/Weekly report test/);
+ assert.doesNotMatch(h.view.render({uid:'s'}),/Weekly report test/);
+ h.store.user.role='field';h.callbacks.forEach(fn=>fn());
+ assert.doesNotMatch(h.view.render({}),/Weekly report test/);
 });
