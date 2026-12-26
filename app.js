@@ -26,7 +26,7 @@
     var cur = (IO.views[IO.state.view] || {}).nav;
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
-    nav.innerHTML = '<div class="nav-inner">' + NAV[role].map(function (n) {
+    nav.innerHTML = '<div class="nav-inner">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).map(function (n) {
       var b = n.badge ? n.badge() : 0;
       return '<button class="' + (cur === n.view ? 'active' : '') + '" data-action="nav" data-view="' + n.view + '">' +
         '<span class="ni">' + n.icon + '</span>' + n.label + (b ? '<span class="badge">' + b + '</span>' : '') + '</button>';
@@ -100,6 +100,7 @@
 
   IO.boot = function () {
     IO.state.stack = [];
+    IO.calMove = null;
     var role = IO.role();
     if (!role) { IO.state.view = 'signin'; IO.state.params = {}; IO.render(true); IO.renderNav(); return; }
     IO.go(role === 'owner' ? 'feed' : 'today', {}, { root: true });

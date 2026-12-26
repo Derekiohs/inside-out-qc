@@ -12,13 +12,13 @@
       var jobs = IOStore.jobs().filter(function (j) { return j.status === 'active'; });
       var current = jobs.filter(function (j) { return !j.startDate || j.startDate <= today; });
       var upcoming = jobs.filter(function (j) { return j.startDate && j.startDate > today; });
-      var nm = IOStore.settings().fieldName;
+      var nm = IOStore.mode === 'firebase' ? (IOStore.user && IOStore.user.name) : IOStore.settings().fieldName;
       var hr = new Date().getHours();
       var html = '<h2>' + (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (nm && nm !== 'Field lead' ? ', ' + esc(nm) : '') + '</h2>';
+      if (IO.canManageJobs()) html += '<button class="btn primary block" style="margin-bottom:12px" data-action="new-job">+ New job</button>';
       if (IOStore.pending) html += '<div class="card small"><span class="pill warn">' + IOStore.pending + ' waiting to upload</span> They are saved on this phone and will upload when there is signal.</div>';
       if (!current.length) {
-        html += '<div class="empty"><div class="big">&#128203;</div>No jobs for today.<br/><br/>' +
-          '<button class="btn primary" data-action="new-job">+ New job</button></div>';
+        html += '<div class="empty"><div class="big">&#128203;</div>No jobs for today.</div>';
       }
       current.forEach(function (job) {
         var ns = IOJobs.nextSteps(job, now), next = ns.next;
@@ -37,7 +37,7 @@
               : '<button class="btn big block primary" style="margin-top:10px" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">Do this step</button>') + '</div>';
         } else if (!ns.waiting.length) {
           html += '<div style="margin-top:12px"><span class="pill done">All steps done</span> ' +
-            '<button class="btn sm" data-action="job-status" data-job="' + esc(job.id) + '">Mark job finished</button></div>';
+            (IO.canManageJobs() ? '<button class="btn sm" data-action="job-status" data-job="' + esc(job.id) + '">Mark job finished</button>' : '') + '</div>';
         }
         ns.waiting.forEach(function (w) {
           html += '<div class="small" style="margin-top:10px"><span class="pill videoPair">Waiting</span> ' + esc(w.step.text.split(':')[0]) +

@@ -10,7 +10,7 @@
   var STATUS_LABEL = { active: 'Scheduled', late: 'Past finish date', paused: 'Paused', done: 'Finished' };
   IO.calMove = null; // job id waiting for a new start day
 
-  function owner() { return IO.role() === 'owner'; }
+  function owner() { return IO.canManageJobs(); }
   function limit() { return Number(IOStore.settings().maxJobsPerDay) || 2; }
   function niceDay(k, long) {
     var d = C.fromKey(k);
@@ -121,7 +121,7 @@
   IO.actions['cal-mode'] = function (el) { IO.go('calendar', keep({ mode: el.getAttribute('data-mode') }), { replace: true }); };
   IO.actions['cal-month'] = function (el) { IO.go('calendar', keep({ mode: 'month', month: el.getAttribute('data-month') }), { replace: true }); };
   IO.actions['cal-week'] = function (el) { IO.go('calendar', keep({ mode: 'week', week: el.getAttribute('data-week') }), { replace: true }); };
-  IO.actions['cal-new'] = function (el) { IO.closeSheet(); IO.go('jobForm', { start: el.getAttribute('data-day') }); };
+  IO.actions['cal-new'] = function (el) { if (!IO.canManageJobs()) return; IO.closeSheet(); IO.go('jobForm', { start: el.getAttribute('data-day') }); };
   IO.actions['cal-move-cancel'] = function () { IO.calMove = null; IO.render(true); };
 
   IO.actions['cal-day'] = function (el) {
@@ -175,19 +175,19 @@
     var f = C.shiftTo(j, k);
     saveDates(id, f, 'Moved: ' + niceDay(f.startDate) + (f.dueDate !== f.startDate ? ' to ' + niceDay(f.dueDate) : ''));
   }
-  IO.actions['cal-shift'] = function (el) {
+  IO.actions['cal-shift'] = function (el) { if (!IO.canManageJobs()) return;
     var j = IOStore.job(el.getAttribute('data-job')), n = +el.getAttribute('data-n');
     if (!j.startDate) { IO.toast('Set a start date first', true); return; }
     var f = C.shiftTo(j, C.addDays(j.startDate, n));
     saveDates(j.id, f, 'Moved ' + (n < 0 ? 'a day earlier' : 'a day later'));
   };
-  IO.actions['cal-pick'] = function (el) {
+  IO.actions['cal-pick'] = function (el) { if (!IO.canManageJobs()) return;
     IO.calMove = el.getAttribute('data-job');
     IO.closeSheet();
     if (IO.state.view !== 'calendar') IO.go('calendar', { mode: 'month' }, { root: true }); else IO.render(true);
     IO.toast('Tap the day it should start');
   };
-  IO.actions['cal-save-dates'] = function (el) {
+  IO.actions['cal-save-dates'] = function (el) { if (!IO.canManageJobs()) return;
     var s = document.getElementById('cj-start').value, d = document.getElementById('cj-due').value;
     if (!s) { IO.toast('Pick a start date', true); return; }
     if (d && d < s) { IO.toast('The finish date is before the start date', true); return; }

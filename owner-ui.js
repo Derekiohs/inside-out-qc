@@ -93,7 +93,7 @@
     render: function (p) {
       var tab = p.tab || 'active';
       var jobs = IOStore.jobs().filter(function (j) { return (j.status || 'active') === tab; });
-      var html = '<button class="btn primary block" data-action="new-job" style="margin-bottom:12px">+ New job</button>' +
+      var html = (IO.canManageJobs() ? '<button class="btn primary block" data-action="new-job" style="margin-bottom:12px">+ New job</button>' : '') +
         '<div class="seg">' + ['active', 'paused', 'done'].map(function (t) {
           return '<button class="' + (t === tab ? 'active' : '') + '" data-action="jobs-tab" data-tab="' + t + '">' + { active: 'Active', paused: 'Paused', done: 'Finished' }[t] + '</button>';
         }).join('') + '</div>';
@@ -108,14 +108,15 @@
     }
   };
   IO.actions['jobs-tab'] = function (el) { IO.go('jobs', { tab: el.getAttribute('data-tab') }, { replace: true }); };
-  IO.actions['new-job'] = function () { IO.go('jobForm', {}); };
-  IO.actions['edit-job'] = function (el) { IO.go('jobForm', { id: el.getAttribute('data-job') }); };
+  IO.actions['new-job'] = function () { if (IO.canManageJobs()) IO.go('jobForm', {}); };
+  IO.actions['edit-job'] = function (el) { if (IO.canManageJobs()) IO.go('jobForm', { id: el.getAttribute('data-job') }); };
 
   // ── New / edit job ────────────────────────────────────────────────────────
   IO.views.jobForm = {
     form: true,
     title: function (p) { return p.id ? 'Edit job' : 'New job'; },
     render: function (p) {
+      if (!IO.canManageJobs()) return '<div class="empty">Not authorized to manage projects.</div>';
       var j = p.id ? IOStore.job(p.id) : {};
       if (p.id && !j) return '<div class="empty">Job not found.</div>';
       function field(id, label, val, type, ph) {
@@ -140,7 +141,7 @@
       return html;
     },
     after: function (el, p) {
-      if (p.id) return;
+      if (p.id || !IO.canManageJobs()) return;
       function count() {
         var ids = IO.pickedTemplates(el);
         var n = ids.length ? IOTemplates.buildJobSteps(ids, IO.templates()).length : 0;
@@ -151,6 +152,7 @@
     }
   };
   IO.actions['save-job'] = function (el) {
+    if (!IO.canManageJobs()) return;
     var id = el.getAttribute('data-job');
     function v(k) { var e = document.getElementById('jf-' + k); return e ? e.value.trim() : ''; }
     var data = { name: v('name'), client: v('client'), phone: v('phone'), address: v('address'), startDate: v('start'), dueDate: v('due'), notes: v('notes') };
@@ -171,6 +173,43 @@
     }, IO.fail);
   };
 
+  // Project assignment: supervisors may manage only active field employees on their own jobs.
+  IO.actions['assign-team'] = function (el) {
+    if (!IO.canManageJobs() || IOStore.mode !== 'firebase') return;
+    var jobId = el.getAttribute('data-job'), job = IOStore.job(jobId), sessionUid = IOStore.user && IOStore.user.uid;
+    if (!job) return;
+    IOStore.staffMembers().then(function (members) {
+      if (!IOStore.user || IOStore.user.uid !== sessionUid || !IO.canManageJobs() || !IOStore.job(jobId)) return;
+      var selected = IOStore.job(jobId).assignedUids || [], supervisor = IO.role() === 'supervisor';
+      var unknown = selected.filter(function (uid) {
+        return !(supervisor && uid === sessionUid) && !members.some(function (m) { return m.uid === uid; });
+      });
+      if (supervisor && (unknown.length || selected.length > 5)) {
+        IO.toast('The owner must manage existing assignments for this project.', true); return;
+      }
+      var html = '<h3>Assign project team</h3>' +
+        (supervisor ? '<p class="small muted">You remain assigned. Select up to four active field employees.</p>' :
+          '<p class="small muted">Select active field supervisors and employees.</p>') +
+        (members.length ? members.map(function (m) {
+          return '<label class="check-row"><input type="checkbox" name="team-member" value="' + esc(m.uid) + '"' +
+            (selected.indexOf(m.uid) !== -1 ? ' checked' : '') + '/><span>' + esc(m.name) +
+            ' <span class="tiny">' + (m.role === 'supervisor' ? 'Supervisor' : 'Field employee') + '</span></span></label>';
+        }).join('') : '<p class="muted">No eligible staff accounts yet.</p>') +
+        (unknown.length ? '<p class="small muted">Inactive or unavailable assignments will be removed when saved.</p>' : '') +
+        '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="close-sheet">Cancel</button>' +
+        '<button class="btn primary" data-action="save-team" data-job="' + esc(jobId) + '">Save team</button></div>';
+      IO.openSheet(html);
+    }, IO.fail);
+  };
+  IO.actions['save-team'] = function (el) {
+    if (!IO.canManageJobs()) return;
+    var ids = Array.from(document.querySelectorAll('#sheet input[name="team-member"]:checked')).map(function (e) { return e.value; });
+    el.disabled = true;
+    IOStore.assignJob(el.getAttribute('data-job'), ids).then(function () {
+      IO.closeSheet(); IO.toast('Project team saved'); IO.render(true);
+    }, function (err) { el.disabled = false; IO.fail(err); });
+  };
+
   // ── Settings ──────────────────────────────────────────────────────────────
   IO.views.settings = {
     form: true, title: 'Settings', nav: 'settings',
@@ -179,13 +218,13 @@
       function f(id, label, val, type) {
         return '<label class="f" for="set-' + id + '">' + label + '</label><input class="input" id="set-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '"/>';
       }
-      return '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
+      return ((owner || IOStore.mode === 'local') ? '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
         f('ownerName', 'Owner name', s.ownerName) + f('ownerPhone', 'Owner phone', s.ownerPhone, 'tel') +
         f('fieldName', 'Field lead name', s.fieldName) + f('fieldPhone', 'Field lead phone', s.fieldPhone, 'tel') +
         (owner ? f('maxJobsPerDay', 'Calendar warning: more than this many jobs on one day', s.maxJobsPerDay || 2, 'number') : '') +
-        '<button class="btn navy block" style="margin-top:14px" data-action="save-settings">Save</button></div>' +
+        '<button class="btn navy block" style="margin-top:14px" data-action="save-settings">Save</button></div>' : '') +
         '<div class="card"><b>This phone</b><dl class="kv" style="margin-top:8px">' +
-        '<dt>Signed in as</dt><dd>' + esc(owner ? 'Owner' : 'Field lead') + (u.email ? ' (' + esc(u.email) + ')' : '') + '</dd>' +
+        '<dt>Signed in as</dt><dd>' + esc(owner ? 'Owner / Project Manager' : IO.role() === 'supervisor' ? 'Field Supervisor' : 'Field employee') + (u.email ? ' (' + esc(u.email) + ')' : '') + '</dd>' +
         '<dt>Data</dt><dd>' + (IOStore.mode === 'firebase' ? 'Shared (Firebase), syncs live' : 'Local only: this device. See README to share between phones.') + '</dd>' +
         '<dt>Uploads waiting</dt><dd>' + IOStore.pending + '</dd></dl>' +
         '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="sign-out">Log out</button></div></div>' +

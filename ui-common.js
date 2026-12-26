@@ -32,9 +32,11 @@
   };
   IO.today = function () { return IOJobs.dayKey(Date.now()); };
   IO.role = function () { return IOStore.user && IOStore.user.role; };
+  IO.canManageJobs = function () { return IO.role() === 'owner' || IO.role() === 'supervisor'; };
   IO.me = function () {
     var s = IOStore.settings();
     if (IO.role() === 'owner') return s.ownerName || 'Owner';
+    if (IOStore.mode === 'firebase' && IOStore.user) return IOStore.user.name || IOStore.user.email || 'Field employee';
     return s.fieldName || (IOStore.user && IOStore.user.email) || 'Field lead';
   };
   IO.templates = function () { return IOTemplates.mergeTemplates(root.IO_TEMPLATES || [], IOStore.templateOverrides()); };
@@ -171,7 +173,7 @@
       if (!job) return '<div class="empty">This job was removed.</div>';
       var now = Date.now(), ns = IOJobs.nextSteps(job, now);
       var nextId = ns.next && ns.next.id;
-      var owner = IO.role() === 'owner';
+      var owner = IO.role() === 'owner', manager = IO.canManageJobs();
       var phases = IOTemplates.groupByPhase(job.steps);
       var html = '<div class="card">' +
         '<div class="spread"><div><b style="font-size:18px">' + esc(job.name) + '</b>' +
@@ -210,10 +212,11 @@
         html += '</details>';
       });
       html += '<div class="stack" style="margin-top:16px">' +
-        '<button class="btn block" data-action="add-punch" data-job="' + esc(job.id) + '">+ Add a punch-list item or extra step</button>' +
+        (manager ? '<button class="btn block" data-action="add-punch" data-job="' + esc(job.id) + '">+ Add a punch-list item or extra step</button>' +
         '<button class="btn block" data-action="add-template-to-job" data-job="' + esc(job.id) + '">+ Add steps from another template</button>' +
-        (owner ? '<button class="btn block" data-action="edit-job" data-job="' + esc(job.id) + '">Edit job details</button>' : '') +
-        '<button class="btn block" data-action="job-status" data-job="' + esc(job.id) + '">' + (job.status === 'done' ? 'Reopen job' : 'Mark job finished') + '</button>' +
+        '<button class="btn block" data-action="edit-job" data-job="' + esc(job.id) + '">Edit job details</button>' +
+        '<button class="btn block" data-action="job-status" data-job="' + esc(job.id) + '">' + (job.status === 'done' ? 'Reopen job' : 'Mark job finished') + '</button>' : '') +
+        (manager && IOStore.mode === 'firebase' ? '<button class="btn block" data-action="assign-team" data-job="' + esc(job.id) + '">Assign project team</button>' : '') +
         (owner ? '<button class="btn block danger" data-action="delete-job" data-job="' + esc(job.id) + '">Delete job</button>' : '') +
         '</div>';
       return html;
@@ -222,6 +225,7 @@
   IO.actions['open-job'] = function (el) { IO.go('job', { id: el.getAttribute('data-job') }); };
 
   IO.actions['job-status'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var job = IOStore.job(el.getAttribute('data-job'));
     var next = job.status === 'done' ? 'active' : 'done';
     if (next === 'done') {
@@ -236,6 +240,7 @@
     IOStore.deleteJob(job.id).then(function () { IO.toast('Job deleted'); IO.back(); }, IO.fail);
   };
   IO.actions['add-punch'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var jobId = el.getAttribute('data-job');
     IO.openSheet('<h3 style="margin-top:0">Add a step</h3>' +
       '<label class="f">What needs to be done</label><textarea class="input" id="pn-text" placeholder="e.g. Touch up paint on the hallway corner"></textarea>' +
@@ -246,6 +251,7 @@
       '<button class="btn primary" data-action="save-punch" data-job="' + esc(jobId) + '">Add step</button></div>');
   };
   IO.actions['save-punch'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var job = IOStore.job(el.getAttribute('data-job'));
     var text = document.getElementById('pn-text').value.trim();
     if (!text) { IO.toast('Type what needs to be done', true); return; }
@@ -259,6 +265,7 @@
     IOStore.updateJob(job.id, { steps: steps }).then(function () { IO.closeSheet(); IO.toast('Step added'); IO.render(true); }, IO.fail);
   };
   IO.actions['add-template-to-job'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var jobId = el.getAttribute('data-job');
     IO.openSheet('<h3 style="margin-top:0">Add steps from a template</h3><p class="small muted">The new steps are added to this job. Tools, protection and clean-up steps already on the job are not repeated.</p>' +
       IO.templatePickerHtml([]) +
@@ -266,6 +273,7 @@
       '<button class="btn primary" data-action="save-add-template" data-job="' + esc(jobId) + '">Add steps</button></div>');
   };
   IO.actions['save-add-template'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var job = IOStore.job(el.getAttribute('data-job'));
     var ids = IO.pickedTemplates(document.getElementById('sheet'));
     if (!ids.length) { IO.toast('Pick at least one template', true); return; }

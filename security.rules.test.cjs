@@ -26,6 +26,8 @@ test('UID membership, job isolation, protected configuration and evidence', asyn
   const owner = env.authenticatedContext('owner-uid', {email: 'owner@example.invalid'});
   const field = env.authenticatedContext('field-uid', {email: 'field@example.invalid'});
   const other = env.authenticatedContext('other-uid');
+  const supervisor = env.authenticatedContext('supervisor-uid');
+  const supervisor2 = env.authenticatedContext('supervisor2-uid');
   const unknown = env.authenticatedContext('unknown-uid', {email: 'owner@example.invalid'});
   const inactive = env.authenticatedContext('inactive-uid');
   const guest = env.unauthenticatedContext();
@@ -41,7 +43,7 @@ test('UID membership, job isolation, protected configuration and evidence', asyn
     await env.withSecurityRulesDisabled(async (ctx) => {
       for (const [id, role, active] of [
         ['owner-uid','owner',true], ['field-uid','field',true],
-        ['other-uid','field',true], ['inactive-uid','field',false]
+        ['other-uid','field',true], ['inactive-uid','field',false], ['supervisor-uid','supervisor',true], ['supervisor2-uid','supervisor',true]
       ]) await setDoc(member(ctx,id), {role,active});
       await setDoc(job(ctx,'assigned'), makeJob(['field-uid','inactive-uid']));
       await setDoc(job(ctx,'other'), makeJob(['other-uid']));
@@ -80,6 +82,33 @@ test('UID membership, job isolation, protected configuration and evidence', asyn
     await assertSucceeds(getDoc(doc(field.firestore(),'config','settings')));
     await assertFails(updateDoc(doc(field.firestore(),'config','settings'),{companyName:'No'}));
     await assertSucceeds(updateDoc(doc(owner.firestore(),'config','settings'),{companyName:'Yes'}));
+
+    // Supervisor: self-assigned creation, scoped read/query and edits; no admin escalation.
+    await assertSucceeds(setDoc(job(supervisor,'supervised'),makeJob(['supervisor-uid'])));
+    await assertFails(setDoc(job(supervisor,'no-self'),makeJob(['field-uid'])));
+    await assertFails(setDoc(job(supervisor,'bad-role'),makeJob(['supervisor-uid','owner-uid'])));
+    await assertSucceeds(getDocs(query(collection(supervisor.firestore(),'jobs'),where('assignedUids','array-contains','supervisor-uid'))));
+    await assertFails(getDocs(collection(supervisor.firestore(),'jobs')));
+    await assertFails(getDoc(job(supervisor,'other')));
+    await assertSucceeds(updateDoc(job(supervisor,'supervised'),{name:'New name',startDate:'2027-01-01'}));
+    await assertSucceeds(updateDoc(job(supervisor,'supervised'),{assignedUids:['supervisor-uid','field-uid']}));
+    await assertFails(updateDoc(job(supervisor,'supervised'),{assignedUids:['field-uid']}));
+    await assertFails(updateDoc(job(supervisor,'supervised'),{assignedUids:['supervisor-uid','inactive-uid']}));
+    await assertFails(updateDoc(job(supervisor,'supervised'),{assignedUids:['supervisor-uid','supervisor2-uid']}));
+    await assertFails(updateDoc(job(supervisor,'other'),{name:'No'}));
+    await assertFails(deleteDoc(job(supervisor,'supervised')));
+    await assertFails(setDoc(member(supervisor,'supervisor-uid'),{role:'owner',active:true}));
+    await assertFails(getDoc(member(supervisor,'owner-uid')));
+    await assertSucceeds(getDocs(query(collection(supervisor.firestore(),'staff'),where('role','==','field'),where('active','==',true))));
+    await assertFails(getDocs(collection(supervisor.firestore(),'staff')));
+    await assertFails(updateDoc(doc(supervisor.firestore(),'config','settings'),{companyName:'No'}));
+    await assertFails(setDoc(doc(supervisor.firestore(),'templates','no'),{name:'No'}));
+    await assertSucceeds(uploadBytes(media(supervisor,'supervised'),image,imageMeta));
+    await assertSucceeds(getMetadata(media(supervisor,'supervised')));
+    await assertFails(getMetadata(media(supervisor,'other')));
+    await assertSucceeds(updateDoc(job(owner,'supervised'),{assignedUids:['supervisor-uid','supervisor2-uid']}));
+    await assertFails(updateDoc(job(supervisor,'supervised'),{assignedUids:['supervisor-uid','field-uid']}));
+    await assertSucceeds(updateDoc(job(supervisor,'supervised'),{name:'Still assigned'}));
 
     // Storage follows job access and forbids overwriting existing evidence.
     await assertSucceeds(uploadBytes(media(field,'assigned'),image,imageMeta));

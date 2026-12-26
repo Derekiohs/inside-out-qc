@@ -21,6 +21,8 @@
   function ownerOnly() {
     return api.mode === 'local' || (api.user && api.user.role === 'owner');
   }
+  function supervisorOnly() { return api.mode === 'firebase' && api.user && api.user.role === 'supervisor'; }
+  function manageJobs() { return ownerOnly() || supervisorOnly(); }
   function canUseRemoteJob(id) {
     var job = api.job(id);
     return !!(remoteUser() && job && (api.user.role === 'owner' ||
@@ -206,7 +208,7 @@
       remote._membershipUnsub = m.onSnapshot(m.doc(fb.db, 'staff', u.uid), { includeMetadataChanges: true }, function (snap) {
         if (!current() || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
         var staff = snap.exists() ? snap.data() : null;
-        if (!staff || staff.active !== true || ['owner', 'field'].indexOf(staff.role) === -1) {
+        if (!staff || staff.active !== true || ['owner', 'field', 'supervisor'].indexOf(staff.role) === -1) {
           rejectMembership('Your account is not an active IOHS staff member.');
           return;
         }
@@ -214,7 +216,7 @@
         remote.stopListening();
         clearSessionData();
         api.accessError = null;
-        api.user = { email: u.email, uid: u.uid, role: staff.role };
+        api.user = { email: u.email, uid: u.uid, role: staff.role, name: typeof staff.name === 'string' ? staff.name : '' };
         remote.listen();
         api.countPending();
         emit();
@@ -224,7 +226,7 @@
       var m = fb.m.fs, db = fb.db, version = sessionVersion, user = api.user;
       if (!user) return;
       var jobs = m.collection(db, 'jobs');
-      if (user.role === 'field') jobs = m.query(jobs, m.where('assignedUids', 'array-contains', user.uid));
+      if (user.role !== 'owner') jobs = m.query(jobs, m.where('assignedUids', 'array-contains', user.uid));
       // Wait for a server snapshot before showing any cached data in a new
       // session. Subsequent snapshots can support the current session offline.
       function subscribe(target, apply, label) {
@@ -271,7 +273,7 @@
         var u = cred.user, m = fb.m.fs;
         return m.getDocFromServer(m.doc(fb.db, 'staff', u.uid)).then(function (snap) {
           var staff = snap.exists() ? snap.data() : null;
-          if (!staff || staff.active !== true || ['owner', 'field'].indexOf(staff.role) === -1) {
+          if (!staff || staff.active !== true || ['owner', 'field', 'supervisor'].indexOf(staff.role) === -1) {
             throw new Error('Your account is not an active IOHS staff member.');
           }
           return cred;
@@ -297,13 +299,13 @@
     },
     resetPassword: function (email) { return fb.m.auth.sendPasswordResetEmail(fb.auth, email); },
     putJob: function (job) {
-      if (!ownerOnly()) return denied();
+      if (!manageJobs()) return denied();
       var d = clone(job); delete d.id;
       if (!Array.isArray(d.assignedUids)) d.assignedUids = [];
       return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'jobs', job.id), d);
     },
     patchJob: function (id, fields) {
-      if (!ownerOnly() || !canUseRemoteJob(id)) return denied();
+      if (!manageJobs() || !canUseRemoteJob(id)) return denied();
       var d = clone(fields); delete d.id;
       return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', id), d);
     },
@@ -359,37 +361,51 @@
     newId: uid,
     createJob: function (job) {
       job = Object.assign({ id: uid('j'), status: 'active', state: {}, createdAt: now() }, job, { updatedAt: now() });
-      if (api.mode === 'firebase' && !Array.isArray(job.assignedUids)) job.assignedUids = [];
+      if (supervisorOnly()) {
+        job.id = uid('j'); job.assignedUids = [remoteUser()]; job.createdAt = now();
+      } else if (api.mode === 'firebase' && !Array.isArray(job.assignedUids)) job.assignedUids = [];
       return impl.putJob(job).then(function () { return job; });
     },
     updateJob: function (id, fields) {
       var job = api.job(id); if (!job) return Promise.reject(new Error('Job not found'));
+      if (supervisorOnly() && Object.prototype.hasOwnProperty.call(fields, 'assignedUids')) return denied();
       if (api.mode === 'firebase') return remote.patchJob(id, Object.assign({}, fields, { updatedAt: now() }));
       var next = Object.assign({}, job, fields, { updatedAt: now() });
       return impl.putJob(next);
     },
     staffMembers: function () {
-      if (api.mode !== 'firebase' || !ownerOnly()) return denied();
-      var version = sessionVersion;
-      return fb.m.fs.getDocsFromServer(fb.m.fs.collection(fb.db, 'staff')).then(function (snap) {
-        if (version !== sessionVersion || !ownerOnly()) throw new Error('Staff session changed.');
+      if (api.mode !== 'firebase' || !manageJobs()) return denied();
+      var version = sessionVersion, m = fb.m.fs, target = m.collection(fb.db, 'staff');
+      if (supervisorOnly()) target = m.query(target, m.where('role', '==', 'field'), m.where('active', '==', true));
+      return m.getDocsFromServer(target).then(function (snap) {
+        if (version !== sessionVersion || !manageJobs()) throw new Error('Staff session changed.');
         return snap.docs.map(function (d) {
           var data = d.data();
           return { uid: d.id, role: data.role, active: data.active === true,
             name: typeof data.name === 'string' ? data.name : d.id };
-        }).filter(function (m) { return m.active && m.role === 'field'; });
+        }).filter(function (m) { return m.active && (m.role === 'field' || (ownerOnly() && m.role === 'supervisor')); });
       });
     },
     assignJob: function (id, uids) {
-      if (api.mode !== 'firebase' || !ownerOnly() || !canUseRemoteJob(id)) return denied();
+      if (api.mode !== 'firebase' || !manageJobs() || !canUseRemoteJob(id)) return denied();
       if (!Array.isArray(uids) || uids.some(function (u) { return typeof u !== 'string' || !u; })) {
         return Promise.reject(new Error('Invalid staff assignment.'));
       }
-      var unique = Array.from(new Set(uids)), version = sessionVersion;
+      var unique = Array.from(new Set(uids)), version = sessionVersion, supervisor = supervisorOnly(), me = remoteUser();
       return api.staffMembers().then(function (staff) {
-        if (version !== sessionVersion || !ownerOnly() || !canUseRemoteJob(id)) throw new Error('Staff session changed.');
-        if (unique.some(function (u) { return !staff.some(function (member) { return member.uid === u; }); })) {
-          throw new Error('Only active field staff can be assigned.');
+        if (version !== sessionVersion || !manageJobs() || !canUseRemoteJob(id)) throw new Error('Staff session changed.');
+        function activeField(u) { return staff.some(function (m) { return m.uid === u && m.role === 'field'; }); }
+        if (supervisor) {
+          var old = api.job(id).assignedUids || [];
+          if (old.length > 5 || old.some(function (u) { return u !== me && !activeField(u); })) {
+            throw new Error('The owner must manage this job’s existing assignments.');
+          }
+          unique = [me].concat(unique.filter(function (u) { return u !== me; }));
+          if (unique.length > 5 || unique.some(function (u) { return u !== me && !activeField(u); })) {
+            throw new Error('Assign up to four active field staff alongside yourself.');
+          }
+        } else if (unique.some(function (u) { return !staff.some(function (member) { return member.uid === u; }); })) {
+          throw new Error('Only active field staff or supervisors can be assigned.');
         }
         return remote.patchJob(id, { assignedUids: unique, updatedAt: now() });
       });
