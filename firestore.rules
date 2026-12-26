@@ -47,6 +47,31 @@ service cloud.firestore {
       allow read: if team();
       allow write: if owner();
     }
+    // Server-only employee activity; the owner can view app measurements.
+    // Callable functions authenticate against the staff record and derive time server-side.
+    match /activity/{uid} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /activityDaily/{id} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /activitySessions/{id} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /activityEvents/{id} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /activityDelivery/{id} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    // Configuration, recipients and tokens are server-only; no client access.
+    match /activityConfig/{id} { allow read, write: if false; }
+    match /activityPushTokens/{id} { allow read, write: if false; }
     // Everything else is denied by default. Proof state validation,
     // append-only history, and a controlled closeout are separate P0 work.
   }
