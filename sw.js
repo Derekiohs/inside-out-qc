@@ -1,11 +1,11 @@
 // Inside Out QC service worker: lets the app open with no signal on a job site.
 // Same-origin files: network first, cached copy when offline.
 // Firebase traffic (database, sign-in, uploads) is never touched here.
-const CACHE = 'io-shell-v12';
+const CACHE = 'io-shell-v13';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './app.css', './logo-color.png', './mark-white.png',
   './firebase-config.js', './templates-data.js', './templates-model.js', './calendar-model.js', './jobs-model.js',
   './store.js', './media.js', './ui-common.js', './field-ui.js', './owner-ui.js',
-  './calendar-ui.js', './templates-ui.js', './activity.js', './app.js'];
+  './calendar-ui.js', './templates-ui.js', './app.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

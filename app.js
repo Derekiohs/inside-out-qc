@@ -56,7 +56,7 @@
       return '<div class="signin">' + HERO + '<form class="card" id="si-form" onsubmit="return false">' +
         '<label class="f" for="si-email" style="margin-top:0">Email</label><input class="input" id="si-email" type="email" autocomplete="username" autocapitalize="off"/>' +
         '<label class="f" for="si-pass">Password</label><input class="input" id="si-pass" type="password" autocomplete="current-password"/>' +
-        '<button type="submit" class="btn primary big block" style="margin-top:16px" data-action="do-signin">Log in</button>' +
+        '<button type="submit" class="btn primary big block" style="margin-top:16px" id="si-submit" data-action="do-signin">Log in</button><p id="si-status" class="small muted" role="status" aria-live="polite"></p>' +
         '<div style="text-align:center;margin-top:12px"><a href="#" class="small" data-action="forgot">Forgot password?</a></div></form></div>';
     }
   };
@@ -67,12 +67,29 @@
     IOStore.setLogin('owner', e, p1).then(function () { return IOStore.signIn(e, p1); })
       .then(function () { IO.toast('Owner login created'); }, function (err) { el.disabled = false; IO.fail(err); });
   };
+  function loginMessage(error) {
+    var code = error && error.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found' || code === 'auth/invalid-email') return 'Login failed: check the email and password.';
+    if (code === 'auth/too-many-requests') return 'Too many login attempts. Wait a few minutes before retrying.';
+    if (code === 'auth/network-request-failed' || code === 'unavailable' || code === 'deadline-exceeded') return 'Unable to reach the sign-in service. Check your connection and try again.';
+    if (code === 'auth/user-disabled') return 'This login is disabled. Contact your IOHS administrator.';
+    if (code === 'permission-denied' || IOStore.accessError) return 'Your staff access could not be verified. Contact your IOHS administrator.';
+    return 'Unable to sign in. Try again or contact your IOHS administrator.';
+  }
+  function showLoginError(message) {
+    var status = document.getElementById('si-status'), button = document.getElementById('si-submit');
+    if (status) status.textContent = message;
+    if (button) button.disabled = false;
+    IO.toast(message, true);
+  }
   IO.actions['do-signin'] = function (el) {
     var email = document.getElementById('si-email').value.trim(), pass = document.getElementById('si-pass').value;
     if (!email || !pass) { IO.toast('Enter your email and password', true); return; }
     el.disabled = true;
-    IOStore.signIn(email, pass).then(function () { /* the store change boots the app */ },
-      function (e) { el.disabled = false; console.warn(e); IO.toast('Login failed: check the email and password', true); });
+    var status = document.getElementById('si-status');
+    if (status) status.textContent = 'Signing in…';
+    IOStore.signIn(email, pass).then(function () { if (!IO.role()) { el.disabled = false; if (status && !IOStore.accessError) status.textContent = 'Verifying staff access…'; } },
+      function (e) { el.disabled = false; console.warn(e); showLoginError(loginMessage(e)); });
   };
   IO.actions.forgot = function () {
     var email = (document.getElementById('si-email') || {}).value || '';
@@ -111,10 +128,16 @@
   window.addEventListener('offline', function () { IO.renderNav(); });
 
   // ── Start ─────────────────────────────────────────────────────────────────
-  var lastRole = null;
+  var lastRole = null, lastAccessError = null;
   IOStore.onChange(function () {
     var role = IO.role();
-    if (role !== lastRole) { lastRole = role; if (IO.state.view) IO.boot(); return; }
+    var roleChanged = role !== lastRole;
+    if (roleChanged) { lastRole = role; if (IO.state.view) IO.boot(); }
+    if (!role && IOStore.accessError && IOStore.accessError !== lastAccessError) {
+      lastAccessError = IOStore.accessError;
+      showLoginError(loginMessage());
+    } else if (role || !IOStore.accessError) { lastAccessError = null; }
+    if (roleChanged) return;
     IO.render(false);
     IO.renderNav();
   });
