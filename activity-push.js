@@ -1,0 +1,64 @@
+/* Owner opt-in web push. Independent of sign-in and photo processing. */
+(function(root){
+  'use strict';
+  var IO=root.IO,enabled=root.IO_CONFIG&&root.IO_CONFIG.activityPushEnabled===true;
+  var api=root.IOPush={settingsHtml:function(){return '';}};if(!enabled)return;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='';
+  function uid(){return IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='owner'?IOStore.user.uid:'';}
+  function marker(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
+  function save(value){try{if(value)localStorage.setItem(KEY,JSON.stringify(value));else localStorage.removeItem(KEY);}catch(e){}}
+  function capable(){return !!(root.isSecureContext&&root.Notification&&navigator.serviceWorker&&root.PushManager);}
+  function installed(){return !!(navigator.standalone||(root.matchMedia&&root.matchMedia('(display-mode: standalone)').matches));}
+  function appleMobile(){return /iPhone|iPad|iPod/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);}
+  function refresh(){if(uid()&&IO.state.view==='settings')IO.render(false);}
+  function openSdk(){
+    if(sdk)return Promise.resolve(sdk);if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-messaging.js'),import(SDK+'firebase-functions.js')]).then(async function(m){
+      if(!await m[1].isSupported())throw new Error('Push is not supported in this browser.');
+      var app=m[0].getApp();sdk={m:m[1],messaging:m[1].getMessaging(app),f:m[2],functions:m[2].getFunctions(app,'us-central1')};return sdk;
+    }).catch(function(e){loading=null;throw e;});return loading;
+  }
+  async function worker(){
+    var reg=await navigator.serviceWorker.register('./activity-push-sw.js',{scope:'./activity-push/'});if(reg.active)return reg;
+    var w=reg.installing||reg.waiting;if(!w)throw Error('Push worker unavailable.');
+    await new Promise(function(resolve,reject){
+      var timer=setTimeout(function(){w.removeEventListener('statechange',change);reject(Error('Push worker setup timed out.'));},15000);
+      function change(){if(w.state==='activated'||w.state==='redundant'){clearTimeout(timer);w.removeEventListener('statechange',change);if(w.state==='activated')resolve();else reject(Error('Push worker setup failed.'));}}
+      w.addEventListener('statechange',change);change();
+    });return reg;
+  }
+  function detach(){if(unsubscribe)unsubscribe();unsubscribe=null;}
+  function attach(s,reg,user){detach();unsubscribe=s.m.onMessage(s.messaging,function(payload){
+    if(uid()!==user||marker()?.uid!==user||payload.data?.activity!=='1')return;
+    reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true}}).catch(function(){});
+  });}
+  api.settingsHtml=function(){
+    if(!uid())return '';var registered=marker()?.uid===uid(),active=registered&&root.Notification?.permission==='granted';
+    var help=appleMobile()&&!installed()?'On iPhone or iPad, add Inside Out QC to your Home Screen, open it from there, then enable alerts.':!capable()?'Alerts require a supported browser, HTTPS and notification permission.':'Receive employee activity alerts on this device over Wi-Fi or mobile data.';
+    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>';
+  };
+  IO.actions['push-enable']=async function(){
+    var user=uid();if(!user||busy||!capable()||(appleMobile()&&!installed()))return;busy=true;status='Setting up alerts…';
+    try{
+      // Permission request must originate directly from the user's tap.
+      var permission=root.Notification.permission==='granted'?'granted':await root.Notification.requestPermission();
+      if(permission!=='granted')throw Error('Notification permission was not granted. Check device settings.');
+      if(uid()!==user)return;refresh();var s=await openSdk(),reg=await worker();if(uid()!==user)return;
+      var cfg=await s.f.httpsCallable(s.functions,'activityPushConfig')({});if(uid()!==user)return;
+      var token=await s.m.getToken(s.messaging,{vapidKey:cfg.data.vapidKey,serviceWorkerRegistration:reg});
+      if(!token||uid()!==user){if(token)await s.m.deleteToken(s.messaging);return;}
+      await s.f.httpsCallable(s.functions,'activityRegisterPush')({token:token});
+      if(uid()!==user){await s.m.deleteToken(s.messaging);return;}
+      var old=marker();save({uid:user,token:token});attach(s,reg,user);status='Alerts enabled on this device.';
+      if(old?.uid===user&&old.token!==token)await s.f.httpsCallable(s.functions,'activityRemovePush')({token:old.token}).catch(function(){});
+    }catch(e){status=e.code==='functions/failed-precondition'?'Alerts are not configured on the server yet.':String(e.message||'Unable to enable alerts.');}
+    finally{busy=false;refresh();}
+  };
+  IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
+    try{var s=await openSdk();if(uid()!==user)return;await s.f.httpsCallable(s.functions,'activityRemovePush')({token:m.token});await s.m.deleteToken(s.messaging);save(null);detach();status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
+  };
+  function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;status='';detach();var m=marker();
+    if(previous&&previous!==user&&m?.uid===previous){save(null);if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
+    if(user&&m?.uid===user&&root.Notification?.permission==='granted'&&capable())openSdk().then(async function(s){var reg=await worker();if(uid()===user)attach(s,reg,user);}).catch(function(){});
+  }
+  IOStore.onChange(changed);changed();
+})(window);

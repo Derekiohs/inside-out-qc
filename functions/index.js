@@ -154,7 +154,7 @@ exports.activityNotify=onDocumentCreated({document:'activityEvents/{eventId}',re
   const owner=(await coll('staff').doc(c.recipientUid).get()).data();
   if(owner?.active!==true||owner.role!=='owner')return;
   const title={active:'Employee active',ended:'Employee session ended',daily:'Daily activity summary',weekly:'Weekly activity report'}[data.type];
-  const body=String(data.text||title).slice(0,600);
+  const body='Open Inside Out QC to view employee activity.'; // privacy on lock screens
   await deliver(e.params.eventId,'push',async()=>{
       const snap=await coll('activityPushTokens').where('uid','==',c.recipientUid).limit(100).get();
       const tokens=snap.docs.map(d=>d.data().token).filter(t=>typeof t==='string');

@@ -325,8 +325,12 @@
       var ext = rec.type === 'video' ? (rec.blob.type.indexOf('quicktime') !== -1 ? 'mov' : 'mp4') : 'jpg';
       var path = 'jobs/' + rec.jobId + '/' + rec.stepId + '/' + key + '.' + ext;
       var ref = fb.m.st.ref(fb.storage, path);
-      return fb.m.st.uploadBytes(ref, rec.blob, { contentType: rec.blob.type || (rec.type === 'video' ? 'video/mp4' : 'image/jpeg') })
-        .then(function () { return fb.m.st.getDownloadURL(ref); })
+      return fb.m.st.uploadBytesResumable(ref, rec.blob, { contentType: rec.blob.type || (rec.type === 'video' ? 'video/mp4' : 'image/jpeg') })
+        .then(function () { return fb.m.st.getDownloadURL(ref); },function(error){
+          // Recover a previously created object after an interrupted response; never overwrite.
+          if(error.code==='storage/unauthorized')return fb.m.st.getDownloadURL(ref);
+          throw error;
+        })
         .then(function (url) { return { url: url, path: path }; });
     }
   };
@@ -459,6 +463,18 @@
         objectUrls[proof.localKey] = { url: url, jobId: rec.jobId };
         return url;
       }).catch(function () { return null; });
+    },
+    // Authenticated blob download; no new public links. Local evidence stays session-scoped.
+    mediaBlob: function(proof){
+      if(!proof||(api.mode==='firebase'&&!remoteUser()))return Promise.resolve(null);
+      var version=sessionVersion,uid=remoteUser();
+      function same(){return version===sessionVersion&&(api.mode==='local'||remoteUser()===uid);}
+      if(proof.path&&api.mode==='firebase'){
+        var parts=proof.path.split('/');if(parts.length!==4||parts[0]!=='jobs'||!canUseRemoteJob(parts[1]))return Promise.resolve(null);
+        return fb.m.st.getBlob(fb.m.st.ref(fb.storage,proof.path),300*1024*1024).then(function(b){return same()&&canUseRemoteJob(parts[1])?b:null;});
+      }
+      if(!proof.localKey)return Promise.resolve(null);
+      return mediaGet(proof.localKey).then(function(rec){return rec&&same()&&(api.mode==='local'||(rec.ownerUid===uid&&canUseRemoteJob(rec.jobId)))?rec.blob:null;});
     },
     countPending: function () {
       var version = sessionVersion, userId = remoteUser();

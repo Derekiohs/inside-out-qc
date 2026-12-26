@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const src = fs.readFileSync('store.js', 'utf8').replaceAll('import(SDK +', '__mockImport(SDK +');
 function harness() {
-  const auth = {currentUser:null}, callbacks=[], subs=[], writes=[], staff=new Map(), records=new Map();
+  const auth = {currentUser:null}, callbacks=[], subs=[], writes=[], staff=new Map(), records=new Map(), blobReads=[];
   let docs=[];
   function notify(u) { auth.currentUser=u; callbacks.forEach(fn=>fn(u)); }
   function snapshot(value, cached=false) { return {metadata:{fromCache:cached,hasPendingWrites:false},exists:()=>value!==undefined,data:()=>value}; }
@@ -22,7 +22,7 @@ function harness() {
       FieldPath:class {constructor(...segments){this.segments=segments}},
       updateDoc:async(...args)=>{writes.push(['update',...args]);},
       setDoc:async(...args)=>{writes.push(['set',...args]);},deleteDoc:async(...args)=>{writes.push(['delete',...args]);}},
-    st:{getStorage:()=>({})}
+    st:{getStorage:()=>({}),ref:(storage,path)=>path,getBlob:async(path)=>{blobReads.push(path);return new Blob(['synthetic'],{type:'image/jpeg'});}}
   };
   // In-memory IndexedDB mock: no real files, customer media or network calls.
   const indexedDB={open:()=>{
@@ -56,7 +56,7 @@ function harness() {
     await api.signIn(id+'@example.invalid','synthetic');
     publish('staff',staff.get(id),false,id);
   }
-  return {api,auth,subs,writes,staff,login,publish,notify,setDocs:d=>{docs=d;},snapshot,records};
+  return {api,auth,subs,writes,staff,login,publish,notify,setDocs:d=>{docs=d;},snapshot,records,blobReads};
 }
 test('no email based owner fallback; deny nonstaff and no cached-only membership access',async()=>{
   const h=harness();await h.api.init();
@@ -189,4 +189,15 @@ test('team directory is owner-only, includes inactive employees, and excludes ow
   await assert.rejects(h.api.teamDirectory(),/permission/);
   await h.api.signOut(); await h.login('worker','field');
   await assert.rejects(h.api.teamDirectory(),/permission/);
+});
+
+test('authenticated downloads honor job assignment and local ownership',async()=>{
+ const h=harness();await h.api.init();await h.login('field','field');
+ h.publish('jobs',[{id:'a',data:{assignedUids:['field'],state:{}}}],false);
+ assert.equal((await h.api.mediaBlob({path:'jobs/a/s/file.jpg'})).type,'image/jpeg');
+ assert.equal(await h.api.mediaBlob({path:'jobs/other/s/file.jpg'}),null);assert.equal(h.blobReads.length,1);
+ const key=await h.api.addMedia('a','s',new Blob(['synthetic'],{type:'image/jpeg'}),'photo');
+ assert.equal((await h.api.mediaBlob({localKey:key})).type,'image/jpeg');
+ h.publish('jobs',[],false);assert.equal(await h.api.mediaBlob({path:'jobs/a/s/file.jpg'}),null);assert.equal(await h.api.mediaBlob({localKey:key}),null);
+ await h.api.signOut();assert.equal(await h.api.mediaBlob({path:'jobs/a/s/file.jpg'}),null);
 });
