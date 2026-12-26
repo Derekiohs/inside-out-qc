@@ -1,26 +1,16 @@
 rules_version = '2';
-// QC-001 draft: same membership and assignment policy as Firestore.
-// Requires cross-service authorization for the default Firestore database.
+// Inside Out QC file storage rules (photos and videos).
+// Anyone with a login (made by the owner in Firebase > Authentication > Users).
 service firebase.storage {
   match /b/{bucket}/o {
-    function canAccessJob(jobId) {
-      return request.auth != null && permitted(jobId);
-    }
-    function permitted(jobId) {
-      let staff = firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data;
-      let job = firestore.get(/databases/(default)/documents/jobs/$(jobId)).data;
-      return staff.active == true && job is map
-        && (staff.role == 'owner'
-          || (staff.role == 'field' && request.auth.uid in job.assignedUids));
-    }
+    function team() { return request.auth != null && request.auth.token.email != null; }
     match /jobs/{jobId}/{stepId}/{file} {
-      allow get: if canAccessJob(jobId);
-      allow create: if canAccessJob(jobId)
-        && request.resource.size > 0
+      allow read: if team();
+      // New files only (proof can't be swapped later), photos or videos, under 300 MB.
+      allow create: if team()
         && request.resource.size < 300 * 1024 * 1024
-        && (request.resource.contentType.matches('image/.*')
-          || request.resource.contentType.matches('video/.*'));
-      allow list, update, delete: if false;
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+      allow update, delete: if false;
     }
   }
 }
