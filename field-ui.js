@@ -1,0 +1,56 @@
+/* Inside Out — field-ui: the middle brother's "Today" screen.
+   One card per active job with the next step and a big button to do it. */
+(function (root) {
+  'use strict';
+  var IO = root.IO, esc = IO.esc;
+
+  IO.views.today = {
+    title: 'Today',
+    nav: 'today',
+    render: function () {
+      var now = Date.now(), today = IO.today();
+      var jobs = IOStore.jobs().filter(function (j) { return j.status === 'active'; });
+      var current = jobs.filter(function (j) { return !j.startDate || j.startDate <= today; });
+      var upcoming = jobs.filter(function (j) { return j.startDate && j.startDate > today; });
+      var nm = IOStore.settings().fieldName;
+      var hr = new Date().getHours();
+      var html = '<h2>' + (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (nm && nm !== 'Field lead' ? ', ' + esc(nm) : '') + '</h2>';
+      if (IOStore.pending) html += '<div class="card small"><span class="pill warn">' + IOStore.pending + ' waiting to upload</span> They are saved on this phone and will upload when there is signal.</div>';
+      if (!current.length) {
+        html += '<div class="empty"><div class="big">&#128203;</div>No jobs for today.<br/><br/>' +
+          '<button class="btn primary" data-action="new-job">+ New job</button></div>';
+      }
+      current.forEach(function (job) {
+        var ns = IOJobs.nextSteps(job, now), next = ns.next;
+        html += '<div class="card next">' +
+          '<div class="spread"><div><b style="font-size:17px">' + esc(job.name) + '</b>' +
+          (job.address ? '<div class="small"><a target="_blank" rel="noopener" href="' + IO.mapsLink(job.address) + '">' + esc(job.address) + '</a></div>' : '') +
+          '</div><button class="btn sm" data-action="open-job" data-job="' + esc(job.id) + '">All steps</button></div>' +
+          IO.progressHtml(job);
+        if (next) {
+          html += '<div style="margin-top:12px"><div class="label">Next · ' + esc(next.phase) + '</div>' +
+            '<div class="step-text">' + esc(next.text) + '</div>' + IO.proofPill(next) +
+            (next.tip ? '<div class="tip"><b>What good looks like:</b> ' + esc(next.tip) + '</div>' : '') +
+            (next.proof === 'check'
+              ? '<div class="btn-row" style="margin-top:10px"><button class="btn big primary" style="flex:2" data-action="check-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">&#10003; Done</button>' +
+                '<button class="btn big" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">Details</button></div>'
+              : '<button class="btn big block primary" style="margin-top:10px" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">Do this step</button>') + '</div>';
+        } else if (!ns.waiting.length) {
+          html += '<div style="margin-top:12px"><span class="pill done">All steps done</span> ' +
+            '<button class="btn sm" data-action="job-status" data-job="' + esc(job.id) + '">Mark job finished</button></div>';
+        }
+        ns.waiting.forEach(function (w) {
+          html += '<div class="small" style="margin-top:10px"><span class="pill videoPair">Waiting</span> ' + esc(w.step.text.split(':')[0]) +
+            ': end video in ' + IO.fmtLeft(w.unlockAt - now) + ' (' + esc(IO.fmtWhen(w.unlockAt)) + ')</div>';
+        });
+        html += '</div>';
+      });
+      if (upcoming.length) {
+        html += '<h3>Coming up</h3>' + upcoming.map(function (j) {
+          return '<div class="card tap" data-action="open-job" data-job="' + esc(j.id) + '"><b>' + esc(j.name) + '</b><div class="small muted">Starts ' + esc(j.startDate) + '</div></div>';
+        }).join('');
+      }
+      return html;
+    }
+  };
+})(window);

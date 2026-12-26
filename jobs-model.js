@@ -1,0 +1,214 @@
+/* Inside Out — jobs-model
+   Pure functions for job progress, proof rules, the owner's feed, red flags and
+   the end-of-day summary. No DOM, no database, no AI.
+   Classic script (window.IOJobs) and a CommonJS module for the node tests.
+
+   Job shape (one document per job):
+   { id, name, client, phone, address, notes, templateIds: [],
+     steps: [{ id, kind, phase, text, tip, proof, minHours, templateId, custom? }],
+     state: { <stepId>: { done, doneAt, by, note, sub, proofs: [proof] } },
+     status: 'active' | 'paused' | 'done', startDate, dueDate, createdAt, updatedAt }
+   proof: { type: 'photo'|'video', role?: 'start'|'end', at, takenAt, lat, lng, acc,
+            url?, path?, localKey?, stale? } */
+(function (root) {
+  'use strict';
+
+  var HOUR = 3600 * 1000;
+  var STALE_MS = 15 * 60 * 1000;        // file older than this when attached = maybe from the camera roll
+  var QUIET_HOUR = 11;                   // no proof on an active job by 11 am = red flag
+  var OVERDUE_GRACE = 4 * HOUR;          // end video this late after it unlocks = red flag
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function stepState(job, id) { return (job.state && job.state[id]) || {}; }
+  function isDone(job, step) { return !!stepState(job, step.id).done; }
+
+  function pairStage(step, st, now) {
+    if (step.proof !== 'videoPair') return null;
+    var proofs = (st && st.proofs) || [];
+    var start = proofs.filter(function (p) { return p.role === 'start'; })[0];
+    var end = proofs.filter(function (p) { return p.role === 'end'; })[0];
+    if (end) return { stage: 'done', start: start, end: end };
+    if (!start) return { stage: 'start' };
+    var unlockAt = start.at + (step.minHours || 24) * HOUR;
+    return { stage: now < unlockAt ? 'waiting' : 'end', start: start, unlockAt: unlockAt };
+  }
+
+  function isStale(proof) {
+    return !!(proof && proof.takenAt && proof.at && proof.at - proof.takenAt > STALE_MS);
+  }
+
+  // Add a photo or video to a step. Returns the step's new state (never mutates).
+  function applyProof(step, st, proof, now) {
+    st = Object.assign({ proofs: [] }, st || {});
+    var p = Object.assign({}, proof, { at: proof.at || now });
+    p.stale = isStale(p);
+    var proofs = (st.proofs || []).slice();
+    if (step.proof === 'videoPair') {
+      var ps = pairStage(step, st, now);
+      if (ps.stage === 'waiting') throw new Error('The end video unlocks at ' + new Date(ps.unlockAt).toLocaleString());
+      if (ps.stage === 'done') throw new Error('This step already has its start and end videos');
+      p.role = ps.stage === 'start' ? 'start' : 'end';
+      proofs.push(p);
+      return Object.assign(st, { proofs: proofs, done: p.role === 'end', doneAt: p.role === 'end' ? now : null, by: p.by || st.by });
+    }
+    proofs.push(p);
+    return Object.assign(st, { proofs: proofs, done: true, doneAt: st.doneAt || now, by: p.by || st.by });
+  }
+
+  // Checkbox steps, and "undo" on any step. Undo keeps the proofs (history).
+  function applyCheck(st, checked, now, by) {
+    st = Object.assign({ proofs: [] }, st || {});
+    return Object.assign(st, { done: !!checked, doneAt: checked ? now : null, by: checked ? by : st.by });
+  }
+
+  function progress(job) {
+    var total = (job.steps || []).length, done = 0;
+    (job.steps || []).forEach(function (s) { if (isDone(job, s)) done++; });
+    return { done: done, total: total, pct: total ? Math.round(done * 100 / total) : 0 };
+  }
+
+  // Next thing to do, skipping steps that are waiting on a timer.
+  function nextSteps(job, now) {
+    var next = null, waiting = [];
+    (job.steps || []).forEach(function (s) {
+      if (isDone(job, s)) return;
+      var ps = pairStage(s, stepState(job, s.id), now);
+      if (ps && ps.stage === 'waiting') { waiting.push({ step: s, unlockAt: ps.unlockAt }); return; }
+      if (!next) next = s;
+    });
+    return { next: next, waiting: waiting };
+  }
+
+  // Steps left undone before the furthest completed step (walk-out steps excluded).
+  function skippedSteps(job, now) {
+    var steps = job.steps || [], lastDone = -1;
+    steps.forEach(function (s, i) { if (isDone(job, s)) lastDone = i; });
+    if (lastDone < 1) return [];
+    return steps.slice(0, lastDone).filter(function (s) {
+      if (s.kind === 'walkout' || isDone(job, s)) return false;
+      var ps = pairStage(s, stepState(job, s.id), now || Date.now());
+      return !(ps && ps.stage !== 'start');
+    });
+  }
+
+  function lastActivity(job) {
+    var last = 0;
+    Object.keys(job.state || {}).forEach(function (id) {
+      var st = job.state[id];
+      if (st.doneAt && st.doneAt > last) last = st.doneAt;
+      (st.proofs || []).forEach(function (p) { if (p.at > last) last = p.at; });
+    });
+    return last;
+  }
+
+  // Every photo, video and checkbox, newest first.
+  function feed(jobs, opts) {
+    opts = opts || {};
+    var items = [];
+    (jobs || []).forEach(function (job) {
+      var byId = {};
+      (job.steps || []).forEach(function (s) { byId[s.id] = s; });
+      Object.keys(job.state || {}).forEach(function (id) {
+        var st = job.state[id], step = byId[id];
+        if (!step) return;
+        (st.proofs || []).forEach(function (p, i) {
+          items.push({ job: job, step: step, proof: p, index: i, at: p.at, by: p.by || st.by, note: st.note, sub: st.sub, kind: p.type });
+        });
+        if (step.proof === 'check' && st.done && st.doneAt) {
+          items.push({ job: job, step: step, proof: null, at: st.doneAt, by: st.by, note: st.note, sub: st.sub, kind: 'check' });
+        }
+      });
+    });
+    if (opts.since) items = items.filter(function (it) { return it.at >= opts.since; });
+    if (opts.jobId) items = items.filter(function (it) { return it.job.id === opts.jobId; });
+    items.sort(function (a, b) { return b.at - a.at; });
+    return opts.limit ? items.slice(0, opts.limit) : items;
+  }
+
+  function isActiveToday(job, now) {
+    if (job.status !== 'active') return false;
+    return !job.startDate || job.startDate <= dayKey(now);
+  }
+
+  // Red flags: rules only. level: 'high' | 'medium'
+  function flags(jobs, now) {
+    var out = [], today = dayKey(now), hour = new Date(now).getHours();
+    (jobs || []).forEach(function (job) {
+      if (job.status === 'done') return;
+      var pr = progress(job);
+      if (isActiveToday(job, now)) {
+        var last = lastActivity(job);
+        var newToday = job.createdAt && dayKey(job.createdAt) === today;
+        if (hour >= QUIET_HOUR && !newToday && (!last || dayKey(last) !== today)) {
+          out.push({ job: job, level: 'high', type: 'quiet', text: 'No photos or check-offs yet today' });
+        }
+      }
+      var skipped = skippedSteps(job, now);
+      if (skipped.length) {
+        out.push({ job: job, level: 'medium', type: 'skipped', steps: skipped,
+          text: skipped.length + ' step' + (skipped.length > 1 ? 's' : '') + ' skipped (later steps are already done)' });
+      }
+      (job.steps || []).forEach(function (s) {
+        var ps = pairStage(s, stepState(job, s.id), now);
+        if (ps && ps.stage === 'end' && now - ps.unlockAt > OVERDUE_GRACE) {
+          out.push({ job: job, level: 'high', type: 'pair-overdue', steps: [s], text: 'End video overdue: ' + s.text.split(':')[0] });
+        }
+        (stepState(job, s.id).proofs || []).forEach(function (p) {
+          if (p.stale && dayKey(p.at) === today) {
+            out.push({ job: job, level: 'medium', type: 'stale', steps: [s], proof: p, text: 'Photo may be from the camera roll: ' + (s.text.length > 60 ? s.text.slice(0, 58) + '…' : s.text) });
+          }
+        });
+      });
+      if (job.dueDate && job.dueDate < today && pr.pct < 100) {
+        out.push({ job: job, level: 'high', type: 'late', text: 'Past due date (' + job.dueDate + '), ' + pr.pct + '% done' });
+      } else if (job.startDate && job.dueDate && job.startDate <= today && job.status === 'active') {
+        var span = Date.parse(job.dueDate) - Date.parse(job.startDate);
+        var gone = Date.parse(today) - Date.parse(job.startDate);
+        if (span > 0) {
+          var expected = Math.min(100, Math.round(gone * 100 / span));
+          if (expected - pr.pct >= 25) {
+            out.push({ job: job, level: 'medium', type: 'behind', text: 'Behind schedule: ' + pr.pct + '% done, about ' + expected + '% expected by today' });
+          }
+        }
+      }
+    });
+    var rank = { high: 0, medium: 1 };
+    out.sort(function (a, b) { return rank[a.level] - rank[b.level]; });
+    return out;
+  }
+
+  // End-of-day summary per job for the given day.
+  function daySummary(jobs, now) {
+    var today = dayKey(now);
+    return (jobs || []).map(function (job) {
+      var stepsDone = 0, photos = 0, videos = 0, last = 0, phases = {};
+      var byId = {};
+      (job.steps || []).forEach(function (s) { byId[s.id] = s; });
+      Object.keys(job.state || {}).forEach(function (id) {
+        var st = job.state[id];
+        if (st.done && st.doneAt && dayKey(st.doneAt) === today) {
+          stepsDone++;
+          if (byId[id]) phases[byId[id].phase] = 1;
+          if (st.doneAt > last) last = st.doneAt;
+        }
+        (st.proofs || []).forEach(function (p) {
+          if (dayKey(p.at) !== today) return;
+          if (p.type === 'video') videos++; else photos++;
+          if (p.at > last) last = p.at;
+        });
+      });
+      return { job: job, stepsDone: stepsDone, photos: photos, videos: videos, last: last,
+        phases: Object.keys(phases), progress: progress(job), next: nextSteps(job, now).next };
+    }).filter(function (r) { return r.job.status !== 'done' || r.stepsDone; });
+  }
+
+  var api = {
+    dayKey: dayKey, stepState: stepState, isDone: isDone, pairStage: pairStage, isStale: isStale,
+    applyProof: applyProof, applyCheck: applyCheck, progress: progress, nextSteps: nextSteps,
+    skippedSteps: skippedSteps, lastActivity: lastActivity, feed: feed, flags: flags,
+    daySummary: daySummary, HOUR: HOUR, STALE_MS: STALE_MS
+  };
+  root.IOJobs = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

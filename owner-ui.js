@@ -1,0 +1,243 @@
+/* Inside Out — owner-ui: the older brother's tracking screens (feed, red flags),
+   plus the job list, new/edit job form and settings that both brothers use.
+   No approvals anywhere: the owner watches, and calls if something looks off. */
+(function (root) {
+  'use strict';
+  var IO = root.IO, esc = IO.esc;
+
+  function contactButtons(job, step) {
+    var s = IOStore.settings();
+    var phone = IO.role() === 'owner' ? s.fieldPhone : s.ownerPhone;
+    if (!phone) return '';
+    var body = 'About ' + job.name + (step ? ': ' + step.text.slice(0, 80) : '');
+    return '<div class="btn-row" style="margin-top:8px"><a class="btn sm" href="tel:' + esc(phone) + '">Call</a>' +
+      '<a class="btn sm" href="sms:' + esc(phone) + '?&body=' + encodeURIComponent(body) + '">Text</a></div>';
+  }
+  IO.contactButtons = contactButtons;
+
+  // ── Feed ──────────────────────────────────────────────────────────────────
+  IO.views.feed = {
+    title: 'Job feed', nav: 'feed',
+    render: function (p) {
+      var range = p.range || 'today', jobFilter = p.job || '';
+      var now = Date.now();
+      var since = range === 'today' ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : range === 'week' ? now - 7 * 864e5 : 0;
+      var jobs = IOStore.jobs();
+      var html = '<div class="seg">' + ['today', 'week', 'all'].map(function (r) {
+        return '<button class="' + (r === range ? 'active' : '') + '" data-action="feed-range" data-range="' + r + '">' + { today: 'Today', week: '7 days', all: 'All' }[r] + '</button>';
+      }).join('') + '</div>';
+
+      if (range === 'today') {
+        var sum = IOJobs.daySummary(jobs, now).filter(function (r) { return r.job.status === 'active' || r.stepsDone; });
+        if (sum.length) {
+          html += '<h3 style="margin-top:4px">End-of-day summary</h3>';
+          sum.forEach(function (r) {
+            html += '<div class="card tap" data-action="open-job" data-job="' + esc(r.job.id) + '">' +
+              '<div class="spread"><b>' + esc(r.job.name) + '</b><span class="tiny">' + (r.last ? 'last ' + esc(IO.fmtTime(r.last)) : 'nothing yet') + '</span></div>' +
+              '<div class="small muted">' + r.stepsDone + ' steps · ' + r.photos + ' photos · ' + r.videos + ' videos today' +
+              (r.phases.length ? ' · ' + esc(r.phases.join(', ')) : '') + '</div>' +
+              IO.progressHtml(r.job) +
+              (r.next ? '<div class="small" style="margin-top:6px"><span class="tiny">Up next:</span> ' + esc(r.next.text) + '</div>' : '') + '</div>';
+          });
+        }
+      }
+
+      html += '<div class="spread"><h3>Photos, videos & check-offs</h3></div>' +
+        '<select class="input" data-change="feed-job" style="margin-bottom:12px"><option value="">All jobs</option>' +
+        jobs.map(function (j) { return '<option value="' + esc(j.id) + '"' + (j.id === jobFilter ? ' selected' : '') + '>' + esc(j.name) + '</option>'; }).join('') + '</select>';
+      var items = IOJobs.feed(jobs, { since: since, jobId: jobFilter || null, limit: 150 });
+      if (!items.length) return html + '<div class="empty"><div class="big">&#128247;</div>Nothing yet' + (range === 'today' ? ' today' : '') + '.<br/>Photos and videos show up here as soon as they are taken.</div>';
+      var lastDay = '';
+      items.forEach(function (it) {
+        var day = IO.fmtDay(it.at);
+        if (range !== 'today' && day !== lastDay) { html += '<div class="tiny" style="margin:14px 0 6px;font-weight:700">' + esc(day) + '</div>'; lastDay = day; }
+        var thumb = it.proof ? IO.thumbHtml(it.job, it.step, it.index, it.proof) : '<div class="thumb check">&#10003;</div>';
+        html += '<div class="card"><div class="feed-item">' + thumb + '<div style="flex:1;min-width:0">' +
+          '<div class="tiny"><a href="#" data-action="open-job" data-job="' + esc(it.job.id) + '">' + esc(it.job.name) + '</a> · ' + esc(IO.fmtTime(it.at)) + (it.by ? ' · ' + esc(it.by) : '') + '</div>' +
+          '<div style="font-weight:600;margin:3px 0">' + esc(it.step.text) + '</div>' +
+          '<div class="row" style="flex-wrap:wrap">' +
+          (it.proof && it.proof.role ? '<span class="pill videoPair">' + (it.proof.role === 'start' ? 'Start video' : 'End video') + '</span>' : '') +
+          (it.proof && it.proof.stale ? '<span class="pill warn">Old file: may be from camera roll</span>' : '') +
+          (it.proof && !it.proof.lat ? '<span class="tiny">no location</span>' : '') +
+          (it.sub ? '<span class="tiny">Sub: ' + esc(it.sub) + '</span>' : '') + '</div>' +
+          (it.note ? '<div class="small muted" style="margin-top:4px">“' + esc(it.note) + '”</div>' : '') +
+          '</div></div>' + contactButtons(it.job, it.step) + '</div>';
+      });
+      return html;
+    }
+  };
+  IO.actions['feed-range'] = function (el) { IO.go('feed', Object.assign({}, IO.state.params, { range: el.getAttribute('data-range') }), { replace: true }); };
+  IO.changes = IO.changes || {};
+  IO.changes['feed-job'] = function (el) { IO.go('feed', Object.assign({}, IO.state.params, { job: el.value }), { replace: true }); };
+
+  // ── Red flags ─────────────────────────────────────────────────────────────
+  IO.views.flags = {
+    title: 'Red flags', nav: 'flags',
+    render: function () {
+      var fl = IOJobs.flags(IOStore.jobs(), Date.now());
+      if (!fl.length) return '<div class="empty"><div class="big">&#9989;</div>No red flags right now.</div>';
+      return '<p class="small muted" style="margin-bottom:12px">Checked automatically from the photos and check-offs. Nothing here stops the crew; it is just what is worth a call.</p>' +
+        fl.map(function (f) {
+          return '<div class="card flag ' + f.level + '"><div class="tiny">' + esc(f.job.name) + '</div>' +
+            '<div style="font-weight:700;margin:2px 0">' + esc(f.text) + '</div>' +
+            (f.steps && f.type === 'skipped' ? '<div class="small muted">' + f.steps.slice(0, 4).map(function (s) { return '• ' + esc(s.text.length > 70 ? s.text.slice(0, 68) + '…' : s.text); }).join('<br/>') + (f.steps.length > 4 ? '<br/>…' : '') + '</div>' : '') +
+            '<div class="btn-row" style="margin-top:8px"><button class="btn sm" data-action="open-job" data-job="' + esc(f.job.id) + '">Open job</button></div>' +
+            contactButtons(f.job, f.steps && f.steps[0]) + '</div>';
+        }).join('');
+    }
+  };
+
+  // ── Jobs list ─────────────────────────────────────────────────────────────
+  IO.views.jobs = {
+    title: 'Jobs', nav: 'jobs',
+    render: function (p) {
+      var tab = p.tab || 'active';
+      var jobs = IOStore.jobs().filter(function (j) { return (j.status || 'active') === tab; });
+      var html = '<button class="btn primary block" data-action="new-job" style="margin-bottom:12px">+ New job</button>' +
+        '<div class="seg">' + ['active', 'paused', 'done'].map(function (t) {
+          return '<button class="' + (t === tab ? 'active' : '') + '" data-action="jobs-tab" data-tab="' + t + '">' + { active: 'Active', paused: 'Paused', done: 'Finished' }[t] + '</button>';
+        }).join('') + '</div>';
+      if (!jobs.length) return html + '<div class="empty">No ' + { active: 'active', paused: 'paused', done: 'finished' }[tab] + ' jobs.</div>';
+      return html + jobs.map(function (j) {
+        var last = IOJobs.lastActivity(j);
+        return '<div class="card tap" data-action="open-job" data-job="' + esc(j.id) + '"><div class="spread"><b>' + esc(j.name) + '</b>' +
+          '<span class="tiny">' + (last ? esc(IO.fmtWhen(last)) : 'not started') + '</span></div>' +
+          '<div class="small muted">' + esc([j.client, j.address].filter(Boolean).join(' · ')) + '</div>' +
+          (j.dueDate ? '<div class="tiny">Due ' + esc(j.dueDate) + '</div>' : '') + IO.progressHtml(j) + '</div>';
+      }).join('');
+    }
+  };
+  IO.actions['jobs-tab'] = function (el) { IO.go('jobs', { tab: el.getAttribute('data-tab') }, { replace: true }); };
+  IO.actions['new-job'] = function () { IO.go('jobForm', {}); };
+  IO.actions['edit-job'] = function (el) { IO.go('jobForm', { id: el.getAttribute('data-job') }); };
+
+  // ── New / edit job ────────────────────────────────────────────────────────
+  IO.views.jobForm = {
+    form: true,
+    title: function (p) { return p.id ? 'Edit job' : 'New job'; },
+    render: function (p) {
+      var j = p.id ? IOStore.job(p.id) : {};
+      if (p.id && !j) return '<div class="empty">Job not found.</div>';
+      function field(id, label, val, type, ph) {
+        return '<label class="f" for="jf-' + id + '">' + label + '</label><input class="input" id="jf-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '" placeholder="' + esc(ph || '') + '"/>';
+      }
+      var html = '<div class="card">' +
+        field('name', 'Job name *', j.name, 'text', 'e.g. Smith master bath') +
+        field('client', 'Homeowner', j.client) +
+        field('phone', 'Homeowner phone', j.phone, 'tel') +
+        field('address', 'Address', j.address) +
+        '<div class="row" style="gap:10px"><div style="flex:1">' + field('start', 'Start date', j.startDate || p.start || IO.today(), 'date') + '</div>' +
+        '<div style="flex:1">' + field('due', 'Target finish', j.dueDate || p.start || '', 'date') + '</div></div>' +
+        '<label class="f" for="jf-notes">Notes for the crew</label><textarea class="input" id="jf-notes" placeholder="Gate code, dog, where to park, selections…">' + esc(j.notes || '') + '</textarea>' +
+        (p.id ? '<label class="f" for="jf-status">Status</label><select class="input" id="jf-status">' + ['active', 'paused', 'done'].map(function (s) {
+          return '<option value="' + s + '"' + (j.status === s ? ' selected' : '') + '>' + { active: 'Active', paused: 'Paused', done: 'Finished' }[s] + '</option>';
+        }).join('') + '</select>' : '') + '</div>';
+      if (!p.id) {
+        html += '<div class="card"><b>What work is on this job?</b><div class="small muted">Pick every template that applies. Tools, protection and clean-up steps are combined so they only show once.</div>' +
+          IO.templatePickerHtml(p.preselect || []) + '<div id="jf-count" class="small muted" style="margin-top:10px"></div></div>';
+      }
+      html += '<button class="btn primary big block" data-action="save-job" data-job="' + esc(p.id || '') + '">' + (p.id ? 'Save changes' : 'Create job') + '</button>';
+      return html;
+    },
+    after: function (el, p) {
+      if (p.id) return;
+      function count() {
+        var ids = IO.pickedTemplates(el);
+        var n = ids.length ? IOTemplates.buildJobSteps(ids, IO.templates()).length : 0;
+        el.querySelector('#jf-count').textContent = ids.length ? n + ' steps on this job' : 'No templates picked yet';
+      }
+      el.addEventListener('change', function (e) { if (e.target.name === 'tpl') count(); });
+      count();
+    }
+  };
+  IO.actions['save-job'] = function (el) {
+    var id = el.getAttribute('data-job');
+    function v(k) { var e = document.getElementById('jf-' + k); return e ? e.value.trim() : ''; }
+    var data = { name: v('name'), client: v('client'), phone: v('phone'), address: v('address'), startDate: v('start'), dueDate: v('due'), notes: v('notes') };
+    if (!data.name) { IO.toast('Give the job a name', true); return; }
+    if (id) {
+      data.status = v('status') || 'active';
+      IOStore.updateJob(id, data).then(function () { IO.toast('Saved'); IO.back(); }, IO.fail);
+      return;
+    }
+    var ids = IO.pickedTemplates(document.getElementById('view'));
+    if (!ids.length) { IO.toast('Pick at least one template', true); return; }
+    data.templateIds = ids;
+    data.steps = IOTemplates.buildJobSteps(ids, IO.templates());
+    data.createdBy = IO.me();
+    IOStore.createJob(data).then(function (job) {
+      IO.toast('Job created: ' + data.steps.length + ' steps');
+      IO.go('job', { id: job.id }, { replace: true });
+    }, IO.fail);
+  };
+
+  // ── Settings ──────────────────────────────────────────────────────────────
+  IO.views.settings = {
+    form: true, title: 'Settings', nav: 'settings',
+    render: function () {
+      var s = IOStore.settings(), owner = IO.role() === 'owner', u = IOStore.user || {};
+      function f(id, label, val, type) {
+        return '<label class="f" for="set-' + id + '">' + label + '</label><input class="input" id="set-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '"/>';
+      }
+      return '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
+        f('ownerName', 'Owner name', s.ownerName) + f('ownerPhone', 'Owner phone', s.ownerPhone, 'tel') +
+        f('fieldName', 'Field lead name', s.fieldName) + f('fieldPhone', 'Field lead phone', s.fieldPhone, 'tel') +
+        (owner ? f('maxJobsPerDay', 'Calendar warning: more than this many jobs on one day', s.maxJobsPerDay || 2, 'number') : '') +
+        '<button class="btn navy block" style="margin-top:14px" data-action="save-settings">Save</button></div>' +
+        '<div class="card"><b>This phone</b><dl class="kv" style="margin-top:8px">' +
+        '<dt>Signed in as</dt><dd>' + esc(owner ? 'Owner' : 'Field lead') + (u.email ? ' (' + esc(u.email) + ')' : '') + '</dd>' +
+        '<dt>Data</dt><dd>' + (IOStore.mode === 'firebase' ? 'Shared (Firebase), syncs live' : 'Local only: this device. See README to share between phones.') + '</dd>' +
+        '<dt>Uploads waiting</dt><dd>' + IOStore.pending + '</dd></dl>' +
+        '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="sign-out">Log out</button></div></div>' +
+        (owner && IOStore.mode === 'local' ? IO.loginsCardHtml() : '') +
+        (owner ? '<div class="card"><b>Backup</b><div class="small muted">Download every job, template edit and setting as a file, or load one back in.</div>' +
+          '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="export">Download backup</button><button class="btn" data-action="import">Load backup</button></div></div>' : '') +
+        '<div style="text-align:center;margin-top:20px"><img src="img/logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC v1</p></div>';
+    }
+  };
+  // Local mode: the owner sets the logins kept on this device
+  IO.loginsCardHtml = function () {
+    var ls = IOStore.logins();
+    function row(role, label) {
+      var u = ls.filter(function (x) { return x.role === role; })[0];
+      return '<label class="f">' + label + (u ? ' <span class="tiny">(now: ' + esc(u.email) + ')</span>' : ' <span class="tiny">(not set up yet)</span>') + '</label>' +
+        '<input class="input" id="lg-' + role + '-email" type="email" placeholder="Email" value="' + esc(u ? u.email : '') + '"/>' +
+        '<input class="input" id="lg-' + role + '-pass" type="password" autocomplete="new-password" placeholder="' + (u ? 'New password' : 'Password') + '" style="margin-top:6px"/>' +
+        '<button class="btn sm" style="margin-top:6px" data-action="save-login" data-role="' + role + '">' + (u ? 'Update login' : 'Create login') + '</button>';
+    }
+    return '<div class="card"><b>Logins on this device</b><div class="small muted">Local mode keeps logins on this phone only. With Firebase set up, logins are managed in the Firebase console instead.</div>' +
+      row('field', 'Field lead login') + row('owner', 'Owner login') + '</div>';
+  };
+  IO.actions['save-login'] = function (el) {
+    var role = el.getAttribute('data-role');
+    IOStore.setLogin(role, document.getElementById('lg-' + role + '-email').value, document.getElementById('lg-' + role + '-pass').value)
+      .then(function () { IO.toast((role === 'owner' ? 'Owner' : 'Field lead') + ' login saved'); IO.render(true); }, IO.fail);
+  };
+  IO.actions['save-settings'] = function () {
+    var keys = ['ownerName', 'ownerPhone', 'fieldName', 'fieldPhone'], s = {};
+    keys.forEach(function (k) { s[k] = document.getElementById('set-' + k).value.trim(); });
+    var mx = document.getElementById('set-maxJobsPerDay');
+    if (mx) s.maxJobsPerDay = Math.max(1, parseInt(mx.value, 10) || 2);
+    IOStore.saveSettings(s).then(function () { IO.toast('Saved'); }, IO.fail);
+  };
+  IO.actions['sign-out'] = function () { IOStore.signOut().then(function () { IO.boot(); }); };
+  IO.actions.export = function () {
+    var blob = new Blob([JSON.stringify(IOStore.exportAll(), null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'inside-out-backup-' + IO.today() + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  IO.actions.import = function () {
+    var input = document.getElementById('import-file');
+    input.value = '';
+    input.onchange = function () {
+      var file = input.files[0]; if (!file) return;
+      file.text().then(function (t) {
+        var data = JSON.parse(t);
+        if (!confirm('Load ' + (data.jobs || []).length + ' jobs and ' + (data.templates || []).length + ' template edits? Matching jobs and templates are replaced.')) return;
+        return IOStore.importAll(data).then(function () { IO.toast('Backup loaded'); IO.render(true); });
+      }).catch(IO.fail);
+    };
+    input.click();
+  };
+})(window);

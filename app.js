@@ -1,0 +1,131 @@
+/* Inside Out — app: start-up, sign-in, bottom navigation, tap handling. */
+(function (root) {
+  'use strict';
+  var IO = root.IO, esc = IO.esc;
+
+  var NAV = {
+    field: [
+      { view: 'today', icon: '&#9745;', label: 'Today' },
+      { view: 'calendar', icon: '&#128197;', label: 'Week' },
+      { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
+      { view: 'settings', icon: '&#9881;', label: 'Settings' }
+    ],
+    owner: [
+      { view: 'feed', icon: '&#128247;', label: 'Feed' },
+      { view: 'flags', icon: '&#9873;', label: 'Flags', badge: function () { return IOJobs.flags(IOStore.jobs(), Date.now()).length; } },
+      { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
+      { view: 'calendar', icon: '&#128197;', label: 'Calendar' },
+      { view: 'templates', icon: '&#9776;', label: 'Templates' },
+      { view: 'settings', icon: '&#9881;', label: 'Settings' }
+    ]
+  };
+
+  IO.renderNav = function () {
+    var nav = document.getElementById('nav'), role = IO.role();
+    if (!role) { nav.hidden = true; return; }
+    var cur = (IO.views[IO.state.view] || {}).nav;
+    if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
+    nav.hidden = false;
+    nav.innerHTML = '<div class="nav-inner">' + NAV[role].map(function (n) {
+      var b = n.badge ? n.badge() : 0;
+      return '<button class="' + (cur === n.view ? 'active' : '') + '" data-action="nav" data-view="' + n.view + '">' +
+        '<span class="ni">' + n.icon + '</span>' + n.label + (b ? '<span class="badge">' + b + '</span>' : '') + '</button>';
+    }).join('') + '</div>';
+    var sync = document.getElementById('sync');
+    sync.className = 'sync' + (IOStore.pending || !navigator.onLine ? ' warn' : '');
+    sync.textContent = !navigator.onLine ? 'Offline' : IOStore.pending ? IOStore.pending + ' uploading' : IOStore.mode === 'firebase' ? 'Synced' : 'Local';
+  };
+  IO.actions.nav = function (el) { IO.go(el.getAttribute('data-view'), {}, { root: true }); };
+  IO.actions.back = function () { IO.back(); };
+
+  // ── Sign-in ───────────────────────────────────────────────────────────────
+  var HERO = '<div class="signin-hero"><img src="img/logo-color.png" alt="Inside Out Home Solutions LLC"/>' +
+    '<div class="tag">Turning Dreams into Reality</div><div class="app">Quality control</div></div>';
+
+  IO.views.signin = {
+    form: true, title: 'Inside Out',
+    render: function () {
+      if (IOStore.needsSetup()) {
+        return '<div class="signin">' + HERO + '<div class="card"><b>Set up the owner login</b>' +
+          '<div class="small muted">First time on this device. You can add the field lead\'s login in Settings after.</div>' +
+          '<label class="f" for="su-email">Owner email</label><input class="input" id="su-email" type="email" autocomplete="username"/>' +
+          '<label class="f" for="su-pass">Password</label><input class="input" id="su-pass" type="password" autocomplete="new-password"/>' +
+          '<label class="f" for="su-pass2">Password again</label><input class="input" id="su-pass2" type="password" autocomplete="new-password"/>' +
+          '<button class="btn primary big block" style="margin-top:16px" data-action="do-setup">Create login</button></div></div>';
+      }
+      return '<div class="signin">' + HERO + '<form class="card" id="si-form" onsubmit="return false">' +
+        '<label class="f" for="si-email" style="margin-top:0">Email</label><input class="input" id="si-email" type="email" autocomplete="username" autocapitalize="off"/>' +
+        '<label class="f" for="si-pass">Password</label><input class="input" id="si-pass" type="password" autocomplete="current-password"/>' +
+        '<button type="submit" class="btn primary big block" style="margin-top:16px" data-action="do-signin">Log in</button>' +
+        '<div style="text-align:center;margin-top:12px"><a href="#" class="small" data-action="forgot">Forgot password?</a></div></form></div>';
+    }
+  };
+  IO.actions['do-setup'] = function (el) {
+    var e = document.getElementById('su-email').value, p1 = document.getElementById('su-pass').value, p2 = document.getElementById('su-pass2').value;
+    if (p1 !== p2) { IO.toast('The two passwords don\'t match', true); return; }
+    el.disabled = true;
+    IOStore.setLogin('owner', e, p1).then(function () { return IOStore.signIn(e, p1); })
+      .then(function () { IO.toast('Owner login created'); }, function (err) { el.disabled = false; IO.fail(err); });
+  };
+  IO.actions['do-signin'] = function (el) {
+    var email = document.getElementById('si-email').value.trim(), pass = document.getElementById('si-pass').value;
+    if (!email || !pass) { IO.toast('Enter your email and password', true); return; }
+    el.disabled = true;
+    IOStore.signIn(email, pass).then(function () { /* the store change boots the app */ },
+      function (e) { el.disabled = false; console.warn(e); IO.toast('Login failed: check the email and password', true); });
+  };
+  IO.actions.forgot = function () {
+    var email = (document.getElementById('si-email') || {}).value || '';
+    if (IOStore.mode !== 'firebase') { IO.toast('Ask the owner to set a new password in Settings', true); return; }
+    if (!email) { IO.toast('Type your email first, then tap Forgot password', true); return; }
+    IOStore.resetPassword(email.trim()).then(function () { IO.toast('Password reset email sent'); }, IO.fail);
+  };
+
+  IO.boot = function () {
+    IO.state.stack = [];
+    var role = IO.role();
+    if (!role) { IO.state.view = 'signin'; IO.state.params = {}; IO.render(true); IO.renderNav(); return; }
+    IO.go(role === 'owner' ? 'feed' : 'today', {}, { root: true });
+  };
+
+  // ── Tap and change handling (one listener for the whole app) ──────────────
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-action]');
+    if (!el) {
+      if (e.target.id === 'sheet') IO.closeSheet(); // tap outside the sheet
+      return;
+    }
+    var fn = IO.actions[el.getAttribute('data-action')];
+    if (!fn) return;
+    if (el.tagName === 'A') e.preventDefault();
+    e.stopPropagation();
+    // Leaving a step sheet for another screen: close it first
+    if (el.closest('#sheet') && /^(open-job|nav)$/.test(el.getAttribute('data-action'))) IO.closeSheet();
+    try { fn(el, e); } catch (err) { IO.fail(err); }
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target.closest('[data-change]');
+    if (el && IO.changes && IO.changes[el.getAttribute('data-change')]) IO.changes[el.getAttribute('data-change')](el, e);
+  });
+  window.addEventListener('online', function () { IO.renderNav(); });
+  window.addEventListener('offline', function () { IO.renderNav(); });
+
+  // ── Start ─────────────────────────────────────────────────────────────────
+  var lastRole = null;
+  IOStore.onChange(function () {
+    var role = IO.role();
+    if (role !== lastRole) { lastRole = role; if (IO.state.view) IO.boot(); return; }
+    IO.render(false);
+    IO.renderNav();
+  });
+  IOStore.init().then(function () { lastRole = IO.role(); IO.boot(); }, function (e) {
+    console.error(e);
+    document.getElementById('view').innerHTML = '<div class="empty">Could not start: ' + esc(e.message || e) + '</div>';
+  });
+  // Keep countdowns and "today" fresh
+  setInterval(function () { if (document.visibilityState === 'visible') IO.render(false); }, 60 * 1000);
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  }
+})(window);

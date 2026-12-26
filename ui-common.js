@@ -1,0 +1,427 @@
+/* Inside Out — ui-common: helpers, navigation, the job screen and the step sheet
+   (both brothers use these). Classic script; shared global window.IO. */
+(function (root) {
+  'use strict';
+
+  var IO = root.IO = root.IO || {};
+  IO.views = {};
+  IO.actions = {};
+  IO.state = { view: null, params: {}, stack: [] };
+
+  // ── Small helpers ─────────────────────────────────────────────────────────
+  IO.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  var esc = IO.esc;
+  IO.fmtTime = function (ts) { return ts ? new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''; };
+  IO.fmtDay = function (ts) {
+    if (!ts) return '';
+    var d = new Date(ts), t = new Date(), y = new Date(Date.now() - 864e5);
+    if (d.toDateString() === t.toDateString()) return 'Today';
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  };
+  IO.fmtWhen = function (ts) { return ts ? IO.fmtDay(ts) + ' ' + IO.fmtTime(ts) : ''; };
+  IO.fmtLeft = function (ms) {
+    if (ms <= 0) return 'now';
+    var h = Math.floor(ms / 36e5), m = Math.ceil((ms % 36e5) / 6e4);
+    if (m === 60) { h++; m = 0; }
+    return (h ? h + 'h ' : '') + m + 'm';
+  };
+  IO.today = function () { return IOJobs.dayKey(Date.now()); };
+  IO.role = function () { return IOStore.user && IOStore.user.role; };
+  IO.me = function () {
+    var s = IOStore.settings();
+    if (IO.role() === 'owner') return s.ownerName || 'Owner';
+    return s.fieldName || (IOStore.user && IOStore.user.email) || 'Field lead';
+  };
+  IO.templates = function () { return IOTemplates.mergeTemplates(root.IO_TEMPLATES || [], IOStore.templateOverrides()); };
+  IO.template = function (id) { return IO.templates().filter(function (t) { return t.id === id; })[0] || null; };
+  IO.findStep = function (job, stepId) { return (job.steps || []).filter(function (s) { return s.id === stepId; })[0] || null; };
+
+  IO.toast = function (msg, isErr) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.className = 'toast' + (isErr ? ' err' : ''); t.hidden = false;
+    clearTimeout(IO._toastT);
+    IO._toastT = setTimeout(function () { t.hidden = true; }, isErr ? 4500 : 2200);
+  };
+  IO.fail = function (e) { console.error(e); IO.toast((e && e.message) || 'Something went wrong', true); };
+
+  IO.progressHtml = function (job) {
+    var p = IOJobs.progress(job);
+    return '<div class="spread small muted" style="margin:8px 0 4px"><span>' + p.done + ' of ' + p.total + ' steps</span><b>' + p.pct + '%</b></div>' +
+      '<div class="progress"><i style="width:' + p.pct + '%"></i></div>';
+  };
+  var PROOF_LABEL = { check: 'Checkbox', photo: 'Photo', video: 'Video', videoPair: 'Start + end video' };
+  IO.proofPill = function (step) {
+    var label = PROOF_LABEL[step.proof] || step.proof;
+    if (step.proof === 'videoPair') label = 'Start + end video (' + (step.minHours || 24) + 'h)';
+    return '<span class="pill ' + step.proof + '">' + esc(label) + '</span>';
+  };
+  IO.mapsLink = function (addr) { return addr ? 'https://maps.google.com/?q=' + encodeURIComponent(addr) : ''; };
+
+  // ── Navigation ────────────────────────────────────────────────────────────
+  IO.go = function (view, params, opts) {
+    opts = opts || {};
+    if (IO.state.view && !opts.replace && !opts.root) IO.state.stack.push({ view: IO.state.view, params: IO.state.params });
+    if (opts.root) IO.state.stack = [];
+    IO.state.view = view; IO.state.params = params || {};
+    IO.render(true);
+  };
+  IO.back = function () {
+    var prev = IO.state.stack.pop();
+    if (!prev) return;
+    IO.state.view = prev.view; IO.state.params = prev.params;
+    IO.render(true);
+  };
+
+  // Re-render the current view. Views marked "form" are not redrawn by live
+  // database updates, so nobody loses what they are typing.
+  IO.render = function (force) {
+    var v = IO.views[IO.state.view];
+    if (!v) return;
+    if (!force && v.form) return;
+    var el = document.getElementById('view');
+    var y = force ? 0 : window.scrollY;
+    document.getElementById('title').textContent = typeof v.title === 'function' ? v.title(IO.state.params) : (v.title || 'Inside Out');
+    document.getElementById('back').hidden = !IO.state.stack.length;
+    document.getElementById('topbar').hidden = IO.state.view === 'signin';
+    el.innerHTML = v.render(IO.state.params);
+    if (v.after) v.after(el, IO.state.params);
+    IO.hydrateThumbs(el);
+    if (IO.renderNav) IO.renderNav();
+    window.scrollTo(0, y);
+  };
+
+  // ── Sheet (bottom modal) ──────────────────────────────────────────────────
+  IO.openSheet = function (html, onRender) {
+    var sh = document.getElementById('sheet');
+    var card = sh.querySelector('.sheet-card');
+    card.innerHTML = '<div class="grab"></div>' + html;
+    sh.hidden = false;
+    document.body.style.overflow = 'hidden';
+    IO.hydrateThumbs(card);
+    if (onRender) onRender(card);
+  };
+  IO.closeSheet = function () {
+    var sh = document.getElementById('sheet');
+    sh.hidden = true; sh.querySelector('.sheet-card').innerHTML = '';
+    document.body.style.overflow = '';
+    IO.sheetCtx = null;
+  };
+
+  // ── Photo and video thumbnails (loaded after render) ──────────────────────
+  // <button class="thumb" data-thumb="jobId|stepId|index">
+  IO.thumbHtml = function (job, step, i, proof) {
+    return '<button class="thumb" data-action="view-proof" data-thumb="' + esc(job.id + '|' + step.id + '|' + i) + '" aria-label="Open ' + esc(proof.type) + '">' +
+      (proof.type === 'video' ? '<span class="play">&#9654;</span>' : '') + '</button>';
+  };
+  IO.hydrateThumbs = function (scope) {
+    scope.querySelectorAll('[data-thumb]').forEach(function (el) {
+      if (el._done) return; el._done = true;
+      var p = el.getAttribute('data-thumb').split('|');
+      var job = IOStore.job(p[0]); if (!job) return;
+      var proof = ((job.state[p[1]] || {}).proofs || [])[+p[2]]; if (!proof) return;
+      IOStore.mediaUrl(proof).then(function (url) {
+        if (!url) { el.insertAdjacentHTML('afterbegin', '<span class="play" style="font-size:12px;color:#555;text-shadow:none">Uploading…</span>'); return; }
+        if (proof.type === 'video') {
+          el.insertAdjacentHTML('afterbegin', '<video src="' + esc(url) + '#t=0.5" muted playsinline preload="metadata"></video>');
+        } else {
+          el.style.backgroundImage = 'url("' + url.replace(/"/g, '%22') + '")';
+        }
+      });
+    });
+  };
+
+  IO.actions['view-proof'] = function (el) {
+    var p = el.getAttribute('data-thumb').split('|');
+    var job = IOStore.job(p[0]); if (!job) return;
+    var step = IO.findStep(job, p[1]);
+    var st = job.state[p[1]] || {};
+    var proof = (st.proofs || [])[+p[2]]; if (!proof) return;
+    var back = IO.sheetCtx && IO.sheetCtx.stepId ? IO.sheetCtx : null;
+    IO.openSheet(
+      '<div class="viewer" id="viewer"><div class="empty">Loading…</div></div>' +
+      '<b>' + esc(step ? step.text : '') + '</b>' +
+      '<div class="small muted" style="margin:6px 0">' + esc(job.name) + ' · ' + esc(IO.fmtWhen(proof.at)) + (proof.by ? ' · ' + esc(proof.by) : '') +
+      (proof.role ? ' · ' + (proof.role === 'start' ? 'Start video' : 'End video') : '') + '</div>' +
+      (proof.stale ? '<div class="pill warn">This file was ' + Math.round((proof.at - proof.takenAt) / 6e4) + ' min old when attached. It may be from the camera roll.</div>' : '') +
+      (proof.lat ? '<div class="small" style="margin-top:6px"><a target="_blank" rel="noopener" href="https://maps.google.com/?q=' + proof.lat + ',' + proof.lng + '">Where it was taken' + (proof.acc ? ' (within ' + proof.acc + ' m)' : '') + '</a></div>' : '<div class="tiny">No location on this one.</div>') +
+      '<div class="btn-row" style="margin-top:14px">' + (back ? '<button class="btn" data-action="open-step" data-job="' + esc(back.jobId) + '" data-step="' + esc(back.stepId) + '">Back to step</button>' : '') +
+      '<button class="btn" data-action="close-sheet">Close</button></div>',
+      function (card) {
+        IOStore.mediaUrl(proof).then(function (url) {
+          var v = card.querySelector('#viewer');
+          if (!url) { v.innerHTML = '<div class="empty" style="color:#fff">Still uploading from the other phone.</div>'; return; }
+          v.innerHTML = proof.type === 'video'
+            ? '<video src="' + esc(url) + '" controls playsinline autoplay></video>'
+            : '<img src="' + esc(url) + '" alt="Proof photo"/>';
+        });
+      });
+  };
+  IO.actions['close-sheet'] = function () { IO.closeSheet(); };
+
+  // ── Job screen (shared) ───────────────────────────────────────────────────
+  IO.views.job = {
+    title: function (p) { var j = IOStore.job(p.id); return j ? j.name : 'Job'; },
+    render: function (p) {
+      var job = IOStore.job(p.id);
+      if (!job) return '<div class="empty">This job was removed.</div>';
+      var now = Date.now(), ns = IOJobs.nextSteps(job, now);
+      var nextId = ns.next && ns.next.id;
+      var owner = IO.role() === 'owner';
+      var phases = IOTemplates.groupByPhase(job.steps);
+      var html = '<div class="card">' +
+        '<div class="spread"><div><b style="font-size:18px">' + esc(job.name) + '</b>' +
+        (job.client ? '<div class="small muted">' + esc(job.client) + '</div>' : '') + '</div>' +
+        '<span class="pill ' + (job.status === 'done' ? 'done' : job.status === 'paused' ? 'warn' : '') + '">' + esc(job.status) + '</span></div>' +
+        (job.address ? '<div class="small" style="margin-top:6px"><a target="_blank" rel="noopener" href="' + IO.mapsLink(job.address) + '">' + esc(job.address) + '</a></div>' : '') +
+        (job.phone ? '<div class="small"><a href="tel:' + esc(job.phone) + '">' + esc(job.phone) + '</a></div>' : '') +
+        (job.notes ? '<div class="small muted" style="margin-top:6px;white-space:pre-wrap">' + esc(job.notes) + '</div>' : '') +
+        IO.progressHtml(job) + '</div>';
+      ns.waiting.forEach(function (w) {
+        html += '<div class="card small"><span class="pill videoPair">Waiting</span> ' + esc(w.step.text.split(':')[0]) +
+          ': end video unlocks ' + esc(IO.fmtWhen(w.unlockAt)) + ' (in ' + IO.fmtLeft(w.unlockAt - now) + ')</div>';
+      });
+      phases.forEach(function (ph) {
+        var done = ph.steps.filter(function (s) { return IOJobs.isDone(job, s); }).length;
+        var open = ph.steps.some(function (s) { return s.id === nextId; }) || p.open === ph.name;
+        html += '<details class="phase"' + (open ? ' open' : '') + '><summary>' +
+          (done === ph.steps.length ? '<span class="pill done">Done</span>' : '') + esc(ph.name) +
+          '<span class="count">' + done + '/' + ph.steps.length + '</span></summary>';
+        ph.steps.forEach(function (s) {
+          var st = IOJobs.stepState(job, s.id), ps = IOJobs.pairStage(s, st, now);
+          var cls = 'step' + (st.done ? ' done' : '') + (ps && ps.stage === 'waiting' ? ' waiting' : '') + (s.id === nextId ? ' is-next' : '');
+          var n = (st.proofs || []).length;
+          var stale = (st.proofs || []).some(function (x) { return x.stale; });
+          html += '<div class="' + cls + '" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(s.id) + '">' +
+            '<div class="box"' + (s.proof === 'check' ? ' data-action="quick-check" data-job="' + esc(job.id) + '" data-step="' + esc(s.id) + '" role="checkbox" aria-checked="' + !!st.done + '" aria-label="Check off"' : '') + '>' +
+            (st.done ? '&#10003;' : ps && ps.stage === 'waiting' ? '&#9201;' : '') + '</div>' +
+            '<div class="st"><div class="t">' + esc(s.text) + '</div><div class="meta">' + IO.proofPill(s) +
+            (s.id === nextId ? '<span class="pill warn">Next</span>' : '') +
+            (n ? '<span class="tiny">' + n + ' file' + (n > 1 ? 's' : '') + '</span>' : '') +
+            (stale ? '<span class="pill warn">Check photo</span>' : '') +
+            (st.sub ? '<span class="tiny">Sub: ' + esc(st.sub) + '</span>' : '') +
+            (st.done && st.doneAt ? '<span class="tiny">' + esc(IO.fmtWhen(st.doneAt)) + '</span>' : '') +
+            '</div></div></div>';
+        });
+        html += '</details>';
+      });
+      html += '<div class="stack" style="margin-top:16px">' +
+        '<button class="btn block" data-action="add-punch" data-job="' + esc(job.id) + '">+ Add a punch-list item or extra step</button>' +
+        '<button class="btn block" data-action="add-template-to-job" data-job="' + esc(job.id) + '">+ Add steps from another template</button>' +
+        (owner ? '<button class="btn block" data-action="edit-job" data-job="' + esc(job.id) + '">Edit job details</button>' : '') +
+        '<button class="btn block" data-action="job-status" data-job="' + esc(job.id) + '">' + (job.status === 'done' ? 'Reopen job' : 'Mark job finished') + '</button>' +
+        (owner ? '<button class="btn block danger" data-action="delete-job" data-job="' + esc(job.id) + '">Delete job</button>' : '') +
+        '</div>';
+      return html;
+    }
+  };
+  IO.actions['open-job'] = function (el) { IO.go('job', { id: el.getAttribute('data-job') }); };
+
+  IO.actions['job-status'] = function (el) {
+    var job = IOStore.job(el.getAttribute('data-job'));
+    var next = job.status === 'done' ? 'active' : 'done';
+    if (next === 'done') {
+      var pr = IOJobs.progress(job);
+      if (pr.pct < 100 && !confirm(pr.total - pr.done + ' steps are not done. Mark the job finished anyway?')) return;
+    }
+    IOStore.updateJob(job.id, { status: next }).then(function () { IO.toast(next === 'done' ? 'Job finished' : 'Job reopened'); IO.render(true); }, IO.fail);
+  };
+  IO.actions['delete-job'] = function (el) {
+    var job = IOStore.job(el.getAttribute('data-job'));
+    if (!confirm('Delete "' + job.name + '" and its checklist? Photos already uploaded stay in storage. This cannot be undone.')) return;
+    IOStore.deleteJob(job.id).then(function () { IO.toast('Job deleted'); IO.back(); }, IO.fail);
+  };
+  IO.actions['add-punch'] = function (el) {
+    var jobId = el.getAttribute('data-job');
+    IO.openSheet('<h3 style="margin-top:0">Add a step</h3>' +
+      '<label class="f">What needs to be done</label><textarea class="input" id="pn-text" placeholder="e.g. Touch up paint on the hallway corner"></textarea>' +
+      '<label class="f">Proof required</label><select class="input" id="pn-proof"><option value="photo">Photo</option><option value="video">Video</option><option value="check">Checkbox</option></select>' +
+      '<label class="f">Section</label><select class="input" id="pn-phase"><option value="Punch list">Punch list (end of job)</option>' +
+      IOTemplates.groupByPhase(IOStore.job(jobId).steps).map(function (ph) { return '<option>' + esc(ph.name) + '</option>'; }).join('') + '</select>' +
+      '<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="close-sheet">Cancel</button>' +
+      '<button class="btn primary" data-action="save-punch" data-job="' + esc(jobId) + '">Add step</button></div>');
+  };
+  IO.actions['save-punch'] = function (el) {
+    var job = IOStore.job(el.getAttribute('data-job'));
+    var text = document.getElementById('pn-text').value.trim();
+    if (!text) { IO.toast('Type what needs to be done', true); return; }
+    var phase = document.getElementById('pn-phase').value;
+    var step = { id: IOTemplates.newStepId(), kind: phase === 'Punch list' ? 'walkout' : 'work', phase: phase, text: text, tip: '',
+      proof: document.getElementById('pn-proof').value, minHours: 0, custom: true, addedBy: IO.me(), addedAt: Date.now() };
+    var steps = job.steps.slice();
+    var lastIdx = -1;
+    steps.forEach(function (s, i) { if (s.phase === phase) lastIdx = i; });
+    if (lastIdx === -1) steps.push(step); else steps.splice(lastIdx + 1, 0, step);
+    IOStore.updateJob(job.id, { steps: steps }).then(function () { IO.closeSheet(); IO.toast('Step added'); IO.render(true); }, IO.fail);
+  };
+  IO.actions['add-template-to-job'] = function (el) {
+    var jobId = el.getAttribute('data-job');
+    IO.openSheet('<h3 style="margin-top:0">Add steps from a template</h3><p class="small muted">The new steps are added to this job. Tools, protection and clean-up steps already on the job are not repeated.</p>' +
+      IO.templatePickerHtml([]) +
+      '<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="close-sheet">Cancel</button>' +
+      '<button class="btn primary" data-action="save-add-template" data-job="' + esc(jobId) + '">Add steps</button></div>');
+  };
+  IO.actions['save-add-template'] = function (el) {
+    var job = IOStore.job(el.getAttribute('data-job'));
+    var ids = IO.pickedTemplates(document.getElementById('sheet'));
+    if (!ids.length) { IO.toast('Pick at least one template', true); return; }
+    var added = IOTemplates.buildJobSteps(ids, IO.templates());
+    var have = {};
+    job.steps.forEach(function (s) { have[s.kind + '|' + s.text.toLowerCase()] = 1; });
+    added = added.filter(function (s) { return s.kind === 'work' || !have[s.kind + '|' + s.text.toLowerCase()]; });
+    var order = { tools: 0, protect: 1, work: 2, cleanup: 3, walkout: 4 };
+    var steps = job.steps.concat(added).map(function (s, i) { return { s: s, i: i }; })
+      .sort(function (a, b) { return (order[a.s.kind] - order[b.s.kind]) || (a.i - b.i); }).map(function (x) { return x.s; });
+    var tids = (job.templateIds || []).concat(ids.filter(function (id) { return (job.templateIds || []).indexOf(id) === -1; }));
+    IOStore.updateJob(job.id, { steps: steps, templateIds: tids }).then(function () {
+      IO.closeSheet(); IO.toast(added.length + ' steps added'); IO.render(true);
+    }, IO.fail);
+  };
+
+  // Template picker (used by new job and "add steps")
+  IO.templatePickerHtml = function (selected) {
+    var ts = IO.templates();
+    return IOTemplates.categories(ts).map(function (cat) {
+      return '<h3>' + esc(cat) + '</h3>' + ts.filter(function (t) { return t.category === cat; }).map(function (t) {
+        return '<label class="check-row"><input type="checkbox" name="tpl" value="' + esc(t.id) + '"' + (selected.indexOf(t.id) !== -1 ? ' checked' : '') + '/>' +
+          '<span><b>' + esc(t.name) + '</b> <span class="tiny">' + IOTemplates.countSteps(t) + ' steps' + (t.includes.length ? ' + included' : '') + '</span>' +
+          (t.description ? '<div class="small muted">' + esc(t.description) + '</div>' : '') + '</span></label>';
+      }).join('');
+    }).join('');
+  };
+  IO.pickedTemplates = function (scope) {
+    return Array.prototype.map.call(scope.querySelectorAll('input[name=tpl]:checked'), function (i) { return i.value; });
+  };
+
+  // ── Step sheet: where proof gets taken ────────────────────────────────────
+  IO.actions['open-step'] = function (el) { IO.openStep(el.getAttribute('data-job'), el.getAttribute('data-step')); };
+
+  IO.openStep = function (jobId, stepId) {
+    var job = IOStore.job(jobId); if (!job) return;
+    var step = IO.findStep(job, stepId); if (!step) return;
+    IOMedia.warmGps();
+    IO.sheetCtx = { jobId: jobId, stepId: stepId };
+    var now = Date.now(), st = IOJobs.stepState(job, stepId), ps = IOJobs.pairStage(step, st, now);
+    var proofs = st.proofs || [];
+    var action = '';
+    var a = 'data-job="' + esc(jobId) + '" data-step="' + esc(stepId) + '"';
+    if (step.proof === 'check') {
+      action = st.done ? '<button class="btn big block" data-action="uncheck-step" ' + a + '>Mark not done</button>'
+        : '<button class="btn big block primary" data-action="check-step" ' + a + '>&#10003; Mark done</button>';
+    } else if (step.proof === 'videoPair') {
+      if (ps.stage === 'start') action = '<button class="btn big block primary" data-action="capture" ' + a + '>&#9679; Record START video</button>';
+      else if (ps.stage === 'waiting') action = '<button class="btn big block" disabled>End video unlocks ' + esc(IO.fmtWhen(ps.unlockAt)) + '</button>' +
+        '<div class="small muted" style="text-align:center;margin-top:6px">' + IO.fmtLeft(ps.unlockAt - now) + ' to go. Keep working on other steps.</div>';
+      else if (ps.stage === 'end') action = '<button class="btn big block primary" data-action="capture" ' + a + '>&#9679; Record END video</button>';
+      else action = '<button class="btn block" data-action="uncheck-step" ' + a + '>Mark not done</button>';
+    } else {
+      var word = step.proof === 'video' ? 'video' : 'photo';
+      action = st.done
+        ? '<div class="btn-row"><button class="btn" data-action="capture" ' + a + '>+ Add another ' + word + '</button><button class="btn" data-action="uncheck-step" ' + a + '>Mark not done</button></div>'
+        : '<button class="btn big block primary" data-action="capture" ' + a + '>' + (word === 'video' ? '&#9679; Record video' : '&#128247; Take photo') + '</button>';
+    }
+    var idx = job.steps.indexOf(step);
+    IO.openSheet(
+      '<div class="tiny">' + esc(step.phase) + ' · step ' + (idx + 1) + ' of ' + job.steps.length + '</div>' +
+      '<h3 style="margin:4px 0 8px;font-size:19px">' + esc(step.text) + '</h3>' +
+      '<div class="row">' + IO.proofPill(step) + (st.done ? '<span class="pill done">Done ' + esc(IO.fmtWhen(st.doneAt)) + (st.by ? ' · ' + esc(st.by) : '') + '</span>' : '') + '</div>' +
+      (step.tip ? '<div class="tip"><b>What good looks like:</b> ' + esc(step.tip) + '</div>' : '') +
+      (proofs.length ? '<div class="proofs">' + proofs.map(function (p, i) { return IO.thumbHtml(job, step, i, p); }).join('') + '</div>' : '') +
+      (proofs.some(function (p) { return p.stale; }) ? '<div class="pill warn" style="margin-bottom:8px">A file here was old when attached. Take a fresh one on site.</div>' : '') +
+      '<div style="margin-top:12px">' + action + '</div>' +
+      '<label class="f">Sub who did this work (optional)</label><input class="input" id="st-sub" value="' + esc(st.sub || '') + '" placeholder="e.g. Ramirez Tile"/>' +
+      '<label class="f">Note (optional)</label><textarea class="input" id="st-note" placeholder="Anything the owner should know">' + esc(st.note || '') + '</textarea>' +
+      '<div class="btn-row" style="margin-top:14px">' +
+      '<button class="btn" data-action="close-sheet">Close</button>' +
+      '<button class="btn navy" data-action="next-step" ' + a + '>Next step &#8250;</button></div>',
+      function (card) {
+        ['st-sub', 'st-note'].forEach(function (id) {
+          card.querySelector('#' + id).addEventListener('change', function () { IO.saveStepText(jobId, stepId); });
+        });
+      });
+  };
+
+  IO.saveStepText = function (jobId, stepId) {
+    var job = IOStore.job(jobId); if (!job) return Promise.resolve();
+    var subEl = document.getElementById('st-sub'), noteEl = document.getElementById('st-note');
+    if (!subEl) return Promise.resolve();
+    var st = Object.assign({ proofs: [] }, IOJobs.stepState(job, stepId));
+    var sub = subEl.value.trim(), note = noteEl.value.trim();
+    if ((st.sub || '') === sub && (st.note || '') === note) return Promise.resolve();
+    st.sub = sub; st.note = note;
+    return IOStore.setStepState(jobId, stepId, st).catch(IO.fail);
+  };
+
+  IO.afterStepChange = function (jobId, stepId, msg) {
+    IO.toast(msg || 'Saved');
+    IO.render();
+    if (IO.sheetCtx && IO.sheetCtx.stepId === stepId) IO.openStep(jobId, stepId);
+  };
+
+  IO.actions['check-step'] = function (el) {
+    var jobId = el.getAttribute('data-job'), stepId = el.getAttribute('data-step');
+    IO.saveStepText(jobId, stepId).then(function () {
+      var job = IOStore.job(jobId);
+      var st = IOJobs.applyCheck(IOJobs.stepState(job, stepId), true, Date.now(), IO.me());
+      return IOStore.setStepState(jobId, stepId, st);
+    }).then(function () { IO.afterStepChange(jobId, stepId, 'Done ✓'); }, IO.fail);
+  };
+  // Tap the box on a checkbox step in the job list to tick it without opening it
+  IO.actions['quick-check'] = function (el) {
+    var jobId = el.getAttribute('data-job'), stepId = el.getAttribute('data-step');
+    var job = IOStore.job(jobId), cur = IOJobs.stepState(job, stepId);
+    var st = IOJobs.applyCheck(cur, !cur.done, Date.now(), IO.me());
+    IOStore.setStepState(jobId, stepId, st).then(function () { IO.toast(st.done ? 'Done ✓' : 'Unchecked'); IO.render(); }, IO.fail);
+  };
+  IO.actions['uncheck-step'] = function (el) {
+    var jobId = el.getAttribute('data-job'), stepId = el.getAttribute('data-step');
+    var job = IOStore.job(jobId);
+    var st = IOJobs.applyCheck(IOJobs.stepState(job, stepId), false, Date.now(), IO.me());
+    var step = IO.findStep(job, stepId);
+    if (step.proof === 'videoPair') st.proofs = []; // start the timed test over
+    IOStore.setStepState(jobId, stepId, st).then(function () { IO.afterStepChange(jobId, stepId, 'Marked not done'); }, IO.fail);
+  };
+  IO.actions['next-step'] = function (el) {
+    var jobId = el.getAttribute('data-job'), stepId = el.getAttribute('data-step');
+    IO.saveStepText(jobId, stepId).then(function () {
+      var job = IOStore.job(jobId);
+      var ns = IOJobs.nextSteps(job, Date.now()).next;
+      if (!ns) { IO.closeSheet(); IO.toast('Every step on this job is done 🎉'); return; }
+      IO.openStep(jobId, ns.id);
+    });
+  };
+
+  // Take the photo or video, save it on the phone, mark the step, upload in the background.
+  IO.actions.capture = function (el) {
+    var jobId = el.getAttribute('data-job'), stepId = el.getAttribute('data-step');
+    var job = IOStore.job(jobId), step = IO.findStep(job, stepId);
+    var kind = step.proof === 'video' || step.proof === 'videoPair' ? 'video' : 'photo';
+    IOMedia.warmGps();
+    IOMedia.pick(kind).then(function (file) {
+      if (!file) return;
+      if (kind === 'video' && IOMedia.videoTooBig(file) &&
+        !confirm('This video is over ' + IOMedia.VIDEO_WARN_MB + ' MB and will be slow to upload. Keep it anyway? (Shorter clips work better.)')) return;
+      IO.toast('Saving…');
+      var takenAt = file.lastModified || Date.now();
+      var p = kind === 'photo' ? IOMedia.shrinkPhoto(file) : Promise.resolve(file);
+      return p.then(function (blob) { return IOStore.addMedia(jobId, stepId, blob, kind); }).then(function (key) {
+        return IO.saveStepText(jobId, stepId).then(function () {
+          var fresh = IOStore.job(jobId);
+          var proof = { type: kind, localKey: key, takenAt: takenAt, at: Date.now(), by: IO.me() };
+          var fix = IOMedia.gps();
+          if (fix) { proof.lat = fix.lat; proof.lng = fix.lng; proof.acc = fix.acc; }
+          var st = IOJobs.applyProof(step, IOJobs.stepState(fresh, stepId), proof, Date.now());
+          return IOStore.setStepState(jobId, stepId, st).then(function () {
+            var msg = step.proof === 'videoPair' && st.proofs.length === 1
+              ? 'Start video saved. End video unlocks in ' + (step.minHours || 24) + 'h' : 'Saved ✓';
+            IO.afterStepChange(jobId, stepId, msg);
+          });
+        });
+      });
+    }).catch(IO.fail);
+  };
+})(window);
