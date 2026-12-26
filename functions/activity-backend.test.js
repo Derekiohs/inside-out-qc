@@ -30,21 +30,23 @@ test('active staff only; one start, bounded heartbeats, explicit end and no dupl
  await assert.rejects(h.api.activityPulse(h.req('unknown')),e=>e.code==='permission-denied');
  const start=await h.api.activityPulse(h.req('f'));assert.equal(start.active,true);
  h.tick(30000);await h.api.activityPulse(h.req('f'));
+ assert.equal(h.docs.get('activity/f').activeMs,0); // redundant early request does not write
+ h.tick(90000);await h.api.activityPulse(h.req('f'));
  h.tick(15000);await h.api.activityStop({...h.req('f'),data:{clientId:'test-tab-1',reason:'hidden'}});
  assert.equal(h.docs.get('activity/f').active,false);
- assert.equal(h.docs.get('activity/f').activeMs,45000);
- assert.equal(h.docs.get('activityDaily/2026-12-26_f').activeMs,45000);
+ assert.equal(h.docs.get('activity/f').activeMs,135000);
+ assert.equal(h.docs.get('activityDaily/2026-12-26_f').activeMs,135000);
  await h.api.activityStop(h.req('f'));assert.equal([...h.docs.keys()].filter(k=>k.startsWith('activityEvents/')).length,2);
 });
 test('expired session is ended at last heartbeat and next session opens separately',async()=>{
  const h=mock();h.docs.set('staff/f',{active:true,role:'field'});
- await h.api.activityPulse(h.req('f'));h.tick(30000);await h.api.activityPulse(h.req('f'));
- const last=h.docs.get('activity/f').lastSeenAt;h.tick(120000);await h.api.activityExpire();
- assert.equal(h.docs.get('activity/f').endedAt,last);assert.equal(h.docs.get('activity/f').activeMs,30000);
+ await h.api.activityPulse(h.req('f'));h.tick(120000);await h.api.activityPulse(h.req('f'));
+ const last=h.docs.get('activity/f').lastSeenAt;h.tick(240000);await h.api.activityExpire();
+ assert.equal(h.docs.get('activity/f').endedAt,last);assert.equal(h.docs.get('activity/f').activeMs,120000);
  await h.api.activityPulse(h.req('f'));assert.equal(h.docs.get('activity/f').activeMs,0);
  h.docs.set('staff/f',{active:false,role:'field'});await assert.rejects(h.api.activityPulse(h.req('f')),e=>e.code==='permission-denied');
 });
-test('daily report event is idempotent and configured owner receives one mocked message per channel',async()=>{
+test('daily report is idempotent; free push sends once and SMS stays disabled even if configured',async()=>{
  const h=mock();h.docs.set('staff/o',{active:true,role:'owner'});
  h.docs.set('activityDaily/2026-12-26_f',{uid:'f',name:'Synthetic',day:'2026-12-26',activeMs:120000,sessions:1});
  await h.api.activityDailyReport();await h.api.activityDailyReport();
@@ -55,8 +57,8 @@ test('daily report event is idempotent and configured owner receives one mocked 
  h.docs.set('activityConfig/main',{recipientUid:'o',smsEnabled:true,pushEnabled:true,smsTo:'+15550000001'});
  h.docs.set('activityPushTokens/t',{uid:'o',token:'synthetic token'});
  await h.api.activityNotify(trigger);await h.api.activityNotify(trigger);
- assert.equal(h.calls.filter(x=>x[0]==='sms').length,1);assert.equal(h.calls.filter(x=>x[0]==='push').length,1);
- assert.equal(h.docs.get('activityDelivery/'+eventId+'_sms').status,'accepted');
+ assert.equal(h.calls.filter(x=>x[0]==='sms').length,0);assert.equal(h.calls.filter(x=>x[0]==='push').length,1);
+ assert.equal(h.docs.has('activityDelivery/'+eventId+'_sms'),false);
 });
 
 test('supervisor is tracked as staff but cannot register owner push',async()=>{

@@ -6,7 +6,7 @@
   var api=root.IOActivity={enabled:enabled,memberHtml:function(){return '';},watchTeam:function(){},refreshTeam:function(){}};
   if(!enabled)return; // no network imports, listeners or timers during disabled rollout
 
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=30000, STALE=90000;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=120000, STALE=240000;
   var sdk=null, loading=null, ctx=null, ownerWatch=null, presence=new Map(), daily=new Map();
   var readyPeople=false, readyDaily=false, error=false, lastDraw=0;
   var dayFmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -17,7 +17,7 @@
   function tracked(u){return u&&(u.role==='field'||u.role==='supervisor');}
   function matches(c){var u=user();return !!(c&&ctx===c&&u&&u.uid===c.uid&&u.role===c.role);}
   function owner(){var u=user();return !!(u&&u.role==='owner');}
-  function teamVisible(){return owner()&&IO.state.view==='team';}
+  function teamVisible(){return owner()&&IO.state.view==='team'&&document.visibilityState==='visible';}
   function drawTeam(){if(teamVisible()){lastDraw=Date.now();IO.render(false);}}
   function openSdk(){
     if(sdk)return Promise.resolve(sdk);
@@ -40,9 +40,12 @@
     if(!eligible(c)||c.pending||c.stopReason||Date.now()<c.retryAt||(!force&&Date.now()-c.lastPulse<BEAT))return;
     c.pending=true;c.lastPulse=Date.now();
     call(c,'activityPulse',{clientId:c.clientId}).then(function(r){
-      if(matches(c)){c.active=!!r.active;c.retryAt=0;}
-    },function(){
-      if(matches(c)){c.retryAt=Date.now()+60000;}
+      if(matches(c)){c.active=!!r.active;c.retryAt=0;c.failures=0;}
+    },function(e){
+      if(matches(c)){
+        c.failures++; // Stop retrying an explicitly disabled or unauthorized feature until reload/sign-in.
+        c.retryAt=/^(functions\/)?(failed-precondition|permission-denied|unauthenticated)$/.test(e&&e.code||'')?Infinity:Date.now()+Math.min(1800000,300000*Math.pow(2,Math.min(c.failures-1,3)));
+      }
     }).finally(function(){
       c.pending=false;if(!matches(c))return;
       if(c.stopReason){var reason=c.stopReason;c.stopReason=null;stop(c,reason);}
@@ -85,7 +88,7 @@
   }
   function syncUser(){
     var u=user();if(ctx&&matches(ctx))return;
-    clearWatch();ctx=u?{uid:u.uid,role:u.role,ack:false,clientId:null,lastInput:0,lastPulse:0,retryAt:0,pending:false,active:false,stopReason:null}:null;
+    clearWatch();ctx=u?{uid:u.uid,role:u.role,ack:false,clientId:null,lastInput:0,lastPulse:0,retryAt:0,failures:0,pending:false,active:false,stopReason:null}:null;
     if(!ctx)return;
     if(tracked(ctx)){
       ctx.ack=readAck(ctx);
@@ -133,7 +136,7 @@
   document.addEventListener('pointerdown',input,{passive:true});
   document.addEventListener('keydown',input,{passive:true});
   document.addEventListener('touchstart',input,{passive:true});
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState!=='visible')stop(ctx,'hidden');});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState!=='visible'){stop(ctx,'hidden');if(ownerWatch)clearWatch();}else if(teamVisible())watchTeam();});
   window.addEventListener('pagehide',function(){stop(ctx,'closed');});
   window.addEventListener('offline',function(){if(ctx)ctx.active=false;});
   IOStore.onChange(syncUser);

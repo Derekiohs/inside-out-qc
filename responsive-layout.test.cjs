@@ -28,7 +28,7 @@ test('responsive stylesheet, approved image and updated shell cache are wired; a
   const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('brand-layout.css','utf8'),sw=fs.readFileSync('sw.js','utf8');
   assert.match(html,/brand-layout\.css\?v=1/);assert.match(html,/app\.js\?v=9/);
   assert.match(html,/iohs-horizontal\.webp/);assert.match(sw,/\.\/brand-layout\.css/);
-  assert.match(sw,/\.\/iohs-horizontal\.webp/);assert.match(sw,/io-shell-v17/);
+  assert.match(sw,/\.\/iohs-horizontal\.webp/);assert.match(sw,/io-shell-v18/);
   assert.match(css,/@media \(min-width:960px\)/);assert.match(css,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.doesNotMatch(html,/<script src="activity\.js/);
   const m=JSON.parse(fs.readFileSync('manifest.json','utf8'));assert.equal(m.orientation,'any');assert.equal(m.theme_color,'#181815');
