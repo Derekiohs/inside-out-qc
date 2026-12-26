@@ -2,6 +2,8 @@
 const {initializeApp}=require('firebase-admin/app');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 const {getMessaging}=require('firebase-admin/messaging');
+const {getStorage}=require('firebase-admin/storage');
+const {onObjectFinalized}=require('firebase-functions/v2/storage');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
 const {onDocumentCreated}=require('firebase-functions/v2/firestore');
 const {onSchedule}=require('firebase-functions/v2/scheduler');
@@ -136,6 +138,42 @@ exports.activityRemovePush=onCall({region:REGION},async req=>{
   await db.runTransaction(async tx=>{const d=await tx.get(ref);if(d.data()?.uid===uid)tx.delete(ref);});
   return {ok:true};
 });
+
+// Successful image uploads: no polling, no additional client writes, no job details on lock screen.
+const PHOTO_BUCKET='inside-out-qc.firebasestorage.app';
+exports.activityPhotoUploaded=onObjectFinalized({bucket:PHOTO_BUCKET,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:30},async e=>{
+  const o=e.data||{},name=o.name||'';
+  if(!/^jobs\/[^/]+\/[^/]+\/[^/]+$/.test(name)||!/^image\//.test(o.contentType||''))return;
+  const c=(await coll('activityConfig').doc('main').get()).data();
+  if(c?.pushEnabled!==true||c.photoPushEnabled!==true)return;
+  const id='photo_'+createHash('sha256').update(name+'|'+String(o.generation||'')).digest('hex');
+  await db.runTransaction(async tx=>{
+    const ref=coll('activityEvents').doc(id);
+    if((await tx.get(ref)).exists)return;
+    tx.create(ref,{type:'photo',at:Date.now(),text:'A project photo was uploaded.',activeMs:0});
+  });
+});
+// Owner-only synthetic upload to an admin-only path, never a real project or proof.
+const TEST_PHOTO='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jI4APtT5vDd6J1jtgsweGGRSzLGXaSJZNignLEbwMDJPHHOK1JfFNkypqH2Rmvxq91fxRiUhYS4iKbvl+cblPAwfl7ZpkXjWSKCGNILmPyVj2iG9aNWdYkiy4UZZSIlOMgjnnmgDDs9IvtQhaW2hDop2jMiqXbGdqgkFjjsMmpLjQdStbT7VNAqxeVHMcTIzCNwNrFQcgHcOcdTjrU+la6mnQ26yWhmks7k3Vq4l2hJCFHzDB3DKIcZHQ880k2u+d9s/0fH2rT7ey+/nb5Xk/N05z5PTtu6nHIAmpeHryw1O5s0HnJC84WXIUOsTMrNjPH3TweeRjORnPtLWa+vIbO2TzJ7iRY40yBuZjgDJ46mt7UfEMN5p2pMqhJ9RvXlWLcWMCOQ0gLYAO5kjxjsGz15y9P1e4s9V06+meS5XT5o5I4nkOAFYNtBOdo49KAHt4e1NZEQwR4YMd4njKLtxu3Nu2qRkZBIPI9RTI9D1GW6mthAqyQkB/MlRFBP3fmJAOe2Dz2qzZa6ltpP9mT2jTQO0xlKy7GYP5JGDg4IaBTnnOcYp7a/BcPcx3dg0lrMYCkUc+xk8lCiDdtOflJB4GevFAEUvh+6S3idFkkle2894ggBj/wBIaDacnJO4DoM/NjHGajXw9qkl1FbRwJJJMJCnlzxsp2Lucbg2AQOSCc9PUVetPFTWSwNBZKssFuIUJkJUYuhcqcEZ6gr198+pP4paW5jkEd1IkcFzGBc3rTMDNGYyQSAABkHGMnHJ9ACovhy98m8klaCMWtqLoHz0YSoZAnysGweSemeRjqQKda+Gr64064vCoQRwpLHGGVnk3yoijbncoO/IJGDj3oTXVGnfYntSy/2cbLcJMHP2gzh+nrgY7jPIzxatvE9tCheXShPcSW9vbyl5v3bpE8bAbNvdYlU8+/tQBXi8Lak/2pWEKvBbi4VROjecDII8KQ2CdxI47jHUgVn32nXWmypHdIql03oUkV1YZIyGUkHkEdeoNbx8XQNdpJJpjzwpaLbGOe4DF8XHngsdgGMgKRgcelZmu6wusSWjJDJEttB5I82USM37x3ySFUfx4xjtQBl0UUUgCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//9k=';
+exports.activityTestPhoto=onCall({region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:30},async req=>{
+  const {uid}=await role(req,'owner'),c=(await coll('activityConfig').doc('main').get()).data();
+  if(c?.recipientUid!==uid||c.pushEnabled!==true||c.photoPushEnabled!==true)throw new HttpsError('failed-precondition','Photo alerts are not configured.');
+  const tokens=await coll('activityPushTokens').where('uid','==',uid).limit(1).get();
+  if(!tokens.docs.length)throw new HttpsError('failed-precondition','Enable alerts on your device first.');
+  const id=randomUUID(),now=Date.now(),limit=coll('activityConfig').doc('testPhotoLimit');
+  await db.runTransaction(async tx=>{
+    const previous=(await tx.get(limit)).data();
+    if(previous&&now-previous.at<300000)throw new HttpsError('resource-exhausted','Please wait five minutes between test photos.');
+    tx.set(limit,{at:now});
+  });
+  // Only the generated tiny JPEG is written, without exposing a public URL or touching projects.
+  const file=getStorage().bucket(PHOTO_BUCKET).file('activity-tests/sample-'+id+'.jpg');
+  await file.save(Buffer.from(TEST_PHOTO,'base64'),{metadata:{contentType:'image/jpeg'},resumable:false,preconditionOpts:{ifGenerationMatch:0}});
+  const ref=coll('activityEvents').doc('photo_test_'+id);
+  await db.runTransaction(async tx=>{if(!(await tx.get(ref)).exists)tx.create(ref,{type:'photoTest',at:now,text:'Test photo uploaded — synthetic sample only.',activeMs:0});});
+  return {ok:true,eventId:'photo_test_'+id};
+});
+
 // Claim once before contacting the free push provider; do not retry unknown outcomes.
 async function deliver(eventId,channel,fn){
   const ref=coll('activityDelivery').doc(eventId+'_'+channel);
@@ -148,13 +186,13 @@ async function deliver(eventId,channel,fn){
   catch(e){console.warn('Activity delivery failed',channel,e.code||e.name);await ref.update({status:'failed',finishedAt:Date.now()});}
 }
 exports.activityNotify=onDocumentCreated({document:'activityEvents/{eventId}',region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async e=>{
-  const data=e.data?.data();if(!data||!['active','ended','daily','weekly'].includes(data.type))return;
+  const data=e.data?.data();if(!data||!['active','ended','daily','weekly','photo','photoTest'].includes(data.type))return;
   const c=(await coll('activityConfig').doc('main').get()).data();
   if(!c||c.pushEnabled!==true||typeof c.recipientUid!=='string')return; // SMS is never sent by this build
   const owner=(await coll('staff').doc(c.recipientUid).get()).data();
   if(owner?.active!==true||owner.role!=='owner')return;
-  const title={active:'Employee active',ended:'Employee session ended',daily:'Daily activity summary',weekly:'Weekly activity report'}[data.type];
-  const body='Open Inside Out QC to view employee activity.'; // privacy on lock screens
+  const title={active:'Employee active',ended:'Employee session ended',daily:'Daily activity summary',weekly:'Weekly activity report',photo:'Photo uploaded',photoTest:'TEST: Photo uploaded'}[data.type];
+  const body=data.type==='photoTest'?'Synthetic sample received. No client project was changed.':data.type==='photo'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.'; // privacy on lock screens
   await deliver(e.params.eventId,'push',async()=>{
       const snap=await coll('activityPushTokens').where('uid','==',c.recipientUid).limit(100).get();
       const tokens=snap.docs.map(d=>d.data().token).filter(t=>typeof t==='string');

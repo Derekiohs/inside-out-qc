@@ -58,3 +58,9 @@ test('background worker handles data events and opens the actual app scope',asyn
   assert.equal(notification.title,'Employee active');assert.doesNotMatch(notification.options.body,/private details/);
   let pending;click({notification:{data:{activity:true},close(){}},waitUntil:p=>pending=p});await pending;assert.equal(opened,'https://app.example/qc/');
 });
+
+test('registered owner can request a labeled test photo without modifying a project',async()=>{
+ const h=pushHarness();await h.IO.actions['push-enable']();assert.match(h.api.settingsHtml(),/Send test photo alert/);
+ await h.IO.actions['push-test-photo']();assert.equal(h.calls.at(-1)[0],'activityTestPhoto');assert.match(h.api.settingsHtml(),/Sample uploaded/);
+ h.receive({data:{activity:'1',title:'TEST: Photo uploaded',eventId:'sample'}});assert.match(h.alerts[0][1].body,/Synthetic sample/);
+});

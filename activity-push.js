@@ -29,12 +29,12 @@
   function detach(){if(unsubscribe)unsubscribe();unsubscribe=null;}
   function attach(s,reg,user){detach();unsubscribe=s.m.onMessage(s.messaging,function(payload){
     if(uid()!==user||marker()?.uid!==user||payload.data?.activity!=='1')return;
-    reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true}}).catch(function(){});
+    reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:payload.data.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':payload.data.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true}}).catch(function(){});
   });}
   api.settingsHtml=function(){
     if(!uid())return '';var registered=marker()?.uid===uid(),active=registered&&root.Notification?.permission==='granted';
     var help=appleMobile()&&!installed()?'On iPhone or iPad, add Inside Out QC to your Home Screen, open it from there, then enable alerts.':!capable()?'Alerts require a supported browser, HTTPS and notification permission.':'Receive employee activity alerts on this device over Wi-Fi or mobile data.';
-    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>';
+    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>';
   };
   IO.actions['push-enable']=async function(){
     var user=uid();if(!user||busy||!capable()||(appleMobile()&&!installed()))return;busy=true;status='Setting up alerts…';
@@ -51,6 +51,12 @@
       var old=marker();save({uid:user,token:token});attach(s,reg,user);status='Alerts enabled on this device.';
       if(old?.uid===user&&old.token!==token)await s.f.httpsCallable(s.functions,'activityRemovePush')({token:old.token}).catch(function(){});
     }catch(e){status=e.code==='functions/failed-precondition'?'Alerts are not configured on the server yet.':String(e.message||'Unable to enable alerts.');}
+    finally{busy=false;refresh();}
+  };
+  IO.actions['push-test-photo']=async function(){
+    var user=uid();if(!user||busy||marker()?.uid!==user)return;busy=true;status='Uploading labeled test photo…';refresh();
+    try{var s=await openSdk();if(uid()!==user)return;await s.f.httpsCallable(s.functions,'activityTestPhoto')({});if(uid()===user)status='Sample uploaded. Check your phone or desktop for the TEST alert.';}
+    catch(e){status=e.code==='functions/resource-exhausted'?'Wait five minutes between test photos.':e.code==='functions/failed-precondition'?'Enable photo alerts first.':'Unable to upload the test photo.';}
     finally{busy=false;refresh();}
   };
   IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
