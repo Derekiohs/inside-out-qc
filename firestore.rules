@@ -1,24 +1,53 @@
 rules_version = '2';
-// Inside Out QC database rules.
-// Anyone with a login can use the app. Logins are only made by the owner in
-// Firebase console > Authentication > Users (sign-up is turned off), so adding a
-// new crew member is just adding a user there.
-// The owner email below is the only one that can change templates or delete jobs.
+// QC-001 draft: provision staff in the trusted Firebase console/Admin SDK.
+// Do not deploy before migrating staff/jobs and updating the client queries.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function team()  { return request.auth != null && request.auth.token.email != null; }
-    function owner() { return team() && request.auth.token.email.lower() in ['derek@insideouths.com']; }
-
+    function staff() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+    function hasRole(role) {
+      return request.auth != null
+        && staff().active == true
+        && staff().role == role;
+    }
+    function owner() { return hasRole('owner'); }
+    function field() { return hasRole('field'); }
+    function team() { return owner() || field(); }
+    function assigned() {
+      return field() && request.auth.uid in resource.data.assignedUids;
+    }
+    function validAssignments() {
+      return request.resource.data.assignedUids is list;
+    }
+    // Membership and role changes require a trusted administrator; clients
+    // (including owners) cannot grant themselves or others access.
+    match /staff/{uid} {
+      allow get: if request.auth != null
+        && (request.auth.uid == uid || owner());
+      allow list: if owner();
+      allow write: if false;
+    }
     match /jobs/{jobId} {
-      allow read, create, update: if team();
+      allow read: if owner() || assigned();
+      allow create: if owner() && validAssignments();
+      allow update: if (owner() && validAssignments()) ||
+        (assigned()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['state', 'updatedAt'])
+          && request.resource.data.state is map
+          && request.resource.data.updatedAt is int);
       allow delete: if owner();
     }
     match /templates/{id} {
       allow read: if team();
       allow write: if owner();
     }
-    match /config/{id} {
-      allow read, write: if team();
+    match /config/settings {
+      allow read: if team();
+      allow write: if owner();
     }
+    // Everything else is denied by default. Proof state validation,
+    // append-only history, and a controlled closeout are separate P0 work.
   }
 }
