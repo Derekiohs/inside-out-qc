@@ -166,3 +166,27 @@ test('owner can assign supervisors; staff cannot promote themselves',async()=>{
   await h.api.assignJob('mine',['supervisor']);
   assert.deepEqual(JSON.parse(JSON.stringify(h.writes.at(-1)[2].assignedUids)),['supervisor']);
 });
+
+test('team directory is owner-only, includes inactive employees, and excludes owners', async()=>{
+  const h=harness();await h.api.init();await h.login('owner','owner');
+  h.setDocs([
+    {id:'worker',data:()=>({role:'field',active:true,name:'Worker'})},
+    {id:'supervisor',data:()=>({role:'supervisor',active:true,name:'Supervisor'})},
+    {id:'inactive',data:()=>({role:'field',active:false})},
+    {id:'owner',data:()=>({role:'owner',active:true})}
+  ]);
+  assert.equal(h.api.jobsReady,false);
+  h.publish('jobs',[],true); assert.equal(h.api.jobsReady,false);
+  h.publish('jobs',[],false); assert.equal(h.api.jobsReady,true);
+  const rows=await h.api.teamDirectory();
+  assert.equal(rows.length,3);
+  assert.equal(rows.find(x=>x.uid==='inactive').active,false);
+  assert.equal(rows.find(x=>x.uid==='supervisor').name,'Supervisor');
+  const stale=h.api.teamDirectory(); await h.api.signOut();
+  await assert.rejects(stale,/session changed/);
+  assert.equal(h.api.jobsReady,false);
+  await h.login('supervisor','supervisor');
+  await assert.rejects(h.api.teamDirectory(),/permission/);
+  await h.api.signOut(); await h.login('worker','field');
+  await assert.rejects(h.api.teamDirectory(),/permission/);
+});

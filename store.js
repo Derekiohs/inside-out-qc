@@ -34,6 +34,7 @@
     objectUrls = {};
     cache = { jobs: [], templates: [], settings: Object.assign({}, DEFAULT_SETTINGS) };
     api.user = null;
+    api.jobsReady = false;
     api.pending = 0;
     api.legacyPending = 0;
   }
@@ -250,6 +251,7 @@
         }));
       }
       subscribe(jobs, function (snap) {
+        api.jobsReady = true;
         cache.jobs = snap.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); })
           .filter(function (j) { return user.role === 'owner' ||
             (Array.isArray(j.assignedUids) && j.assignedUids.indexOf(user.uid) !== -1); })
@@ -334,6 +336,7 @@
   var api = {
     mode: 'local',
     user: null,
+    jobsReady: false,
     pending: 0,
     legacyPending: 0,
     accessError: null,
@@ -372,6 +375,19 @@
       if (api.mode === 'firebase') return remote.patchJob(id, Object.assign({}, fields, { updatedAt: now() }));
       var next = Object.assign({}, job, fields, { updatedAt: now() });
       return impl.putJob(next);
+    },
+    // Directory is owner-only; unlike the assignment picker, includes inactive employees.
+    teamDirectory: function () {
+      if (api.mode !== 'firebase' || !ownerOnly()) return denied();
+      var version = sessionVersion, userId = remoteUser(), m = fb.m.fs;
+      return m.getDocsFromServer(m.collection(fb.db, 'staff')).then(function (snap) {
+        if (version !== sessionVersion || remoteUser() !== userId || !ownerOnly()) throw new Error('Staff session changed.');
+        return snap.docs.map(function (d) {
+          var data = d.data();
+          return { uid: d.id, role: data.role, active: data.active === true,
+            name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Unnamed staff (' + d.id.slice(0, 6) + ')' };
+        }).filter(function (m) { return m.role === 'field' || m.role === 'supervisor'; });
+      });
     },
     staffMembers: function () {
       if (api.mode !== 'firebase' || !manageJobs()) return denied();

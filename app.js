@@ -14,6 +14,7 @@
       { view: 'feed', icon: '&#128247;', label: 'Feed' },
       { view: 'flags', icon: '&#9873;', label: 'Flags', badge: function () { return IOJobs.flags(IOStore.jobs(), Date.now()).length; } },
       { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
+      { view: 'team', icon: '&#128101;', label: 'Team' },
       { view: 'calendar', icon: '&#128197;', label: 'Calendar' },
       { view: 'templates', icon: '&#9776;', label: 'Templates' },
       { view: 'settings', icon: '&#9881;', label: 'Settings' }
