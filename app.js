@@ -23,13 +23,15 @@
 
   IO.renderNav = function () {
     var nav = document.getElementById('nav'), role = IO.role();
+    document.getElementById('app').classList.toggle('signed-in', !!role);
+    document.getElementById('view').dataset.screen = IO.state.view || '';
     if (!role) { nav.hidden = true; return; }
     var cur = (IO.views[IO.state.view] || {}).nav;
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
-    nav.innerHTML = '<div class="nav-inner">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).map(function (n) {
+    nav.innerHTML = '<div class="nav-brand"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span>Quality control</span></div><div class="nav-inner">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).map(function (n) {
       var b = n.badge ? n.badge() : 0;
-      return '<button class="' + (cur === n.view ? 'active' : '') + '" data-action="nav" data-view="' + n.view + '">' +
+      return '<button class="' + (cur === n.view ? 'active' : '') + '"' + (cur === n.view ? ' aria-current="page"' : '') + ' data-action="nav" data-view="' + n.view + '">' +
         '<span class="ni">' + n.icon + '</span>' + n.label + (b ? '<span class="badge">' + b + '</span>' : '') + '</button>';
     }).join('') + '</div>';
     var sync = document.getElementById('sync');
@@ -40,7 +42,7 @@
   IO.actions.back = function () { IO.back(); };
 
   // ── Sign-in ───────────────────────────────────────────────────────────────
-  var HERO = '<div class="signin-hero"><img src="logo-color.png" alt="Inside Out Home Solutions LLC"/>' +
+  var HERO = '<div class="signin-hero"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/>' +
     '<div class="tag">Turning Dreams into Reality</div><div class="app">Quality control</div></div>';
 
   IO.views.signin = {

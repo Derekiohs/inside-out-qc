@@ -1,0 +1,113 @@
+/* IOHS approved brand: one responsive app, shared mobile and desktop workflows. */
+:root {
+  --navy:#181815; --navy2:#24241f; --orange:#d4af45; --orange-ink:#71521a; --orange-soft:#faf3e1;
+  --primary:#765719; --on-accent:#fff; --tree:#ab9a70;
+  --bg:#f6f5f1; --card:#fff; --line:#e3e0d8; --line2:#c9c5b9;
+  --text:#22221e; --text2:#494943; --text3:#66645d;
+  --radius:12px;
+  --head-font:"Trajan Pro 3","TrajanPro3-Regular","Cinzel",Georgia,serif;
+  --side-width:244px;
+}
+/* Dark brand surfaces keep the exact transparent gold artwork legible. */
+#topbar {background:var(--navy);border-bottom:1px solid var(--orange);padding-top:calc(8px + var(--safe-top));padding-bottom:8px}
+.brand {gap:10px}
+.brand-mark {width:clamp(96px,34vw,146px);height:auto;max-height:46px;object-fit:contain}
+#title {font-size:16px;font-weight:600;letter-spacing:.15px}
+.sync {color:#ddd8c9;font-size:11px}
+.sync.warn {color:#f5c578}
+#nav {border-top:1px solid var(--orange)}
+.nav-brand {display:none}
+#nav button {color:#d3cfc5;min-width:0;min-height:48px;font-size:clamp(10px,2.9vw,12px);padding-inline:1px}
+#nav button.active {color:#f7e8ad}
+#nav button .ni {font-variant-emoji:text}
+#nav button.active .ni {color:var(--orange)}
+#nav button:focus-visible,.btn:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {outline:2px solid var(--orange-ink);outline-offset:3px}
+#nav button:focus-visible,#back:focus-visible {outline-color:var(--orange);outline-offset:-2px}
+.card {box-shadow:0 2px 8px rgba(35,30,20,.035);min-width:0;overflow-wrap:anywhere}
+.card.tap:active,.step:active {background:#faf7ee}
+.card h3 {margin-top:6px}
+.btn.primary {background:var(--primary);border-color:var(--primary)}
+.progress {background:#ebe8df}
+.progress>i {background:var(--primary)}
+.seg {background:#ebe8df}
+.next {background:linear-gradient(135deg,#fff,#fcf7ea)}
+.tip {background:var(--orange-soft);color:var(--text)}
+.step.is-next,.cal.picking .cal-day:not(.out) {background:#fcf7e9}
+.cal-dow {color:#f0eade}
+.cal-wjob {background:#faf8f1}
+.cal-day.out {background:#f6f4ee;color:#858278}
+.signin-hero {background:var(--navy);border-bottom:1px solid var(--orange);padding:calc(34px + var(--safe-top)) 20px 28px}
+.signin-hero img {width:min(100%,420px);display:block;margin:0 auto}
+.signin-hero .tag {color:#eee7d5;font-size:17px}
+.signin-hero .app {color:#d4af45;font-size:12px;letter-spacing:2px}
+.signin .card {padding:22px}
+@media (max-width:359px) {
+  .brand {gap:6px}
+  .brand-mark {width:104px}
+  #title {font-size:13px}
+  .sync {font-size:10px}
+  #topbar {padding-inline:8px}
+}
+@media (hover:hover) {
+  .card.tap:hover {border-color:#cbb782;box-shadow:0 4px 14px rgba(35,30,20,.065)}
+  .btn:not(:disabled):hover {border-color:#998044}
+  .btn.primary:not(:disabled):hover {background:#624715;border-color:#624715}
+}
+@media (min-width:960px) {
+  #app {max-width:none;margin:0;min-height:100vh}
+  #app.signed-in {padding-left:var(--side-width)}
+  #app.signed-in #nav {
+    inset:0 auto 0 0;width:var(--side-width);height:100dvh;
+    padding:24px 14px;display:flex;flex-direction:column;justify-content:flex-start;
+    border-top:0;border-right:1px solid #3a3528;overflow-y:auto;
+  }
+  #nav .nav-brand {display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 2px 22px;border-bottom:1px solid #38352c;margin-bottom:16px}
+  .nav-brand img {display:block;width:100%;height:auto;max-height:76px;object-fit:contain}
+  .nav-brand span {color:#d4af45;text-transform:uppercase;font-size:11px;font-weight:600;letter-spacing:1.8px}
+  #nav .nav-inner {display:flex;flex-direction:column;width:100%;max-width:none;gap:6px}
+  #nav button {width:100%;flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:12px 14px;min-height:48px;text-align:left;font-size:14px;border-radius:8px;border-left:3px solid transparent}
+  #nav button .ni {font-size:19px;width:20px;text-align:center;color:inherit}
+  #nav button.active {background:#302b1e;border-left-color:var(--orange);color:#f6e8b0}
+  #nav button:hover {background:#2c2b25}
+  #nav .badge {position:static;margin-left:auto;min-width:20px;height:20px;font-size:11px}
+  #topbar {background:#fff;color:var(--text);padding:16px 30px;border-bottom:1px solid var(--line);min-height:70px}
+  #topbar .brand-mark {display:none}
+  #title {font-size:22px;letter-spacing:.3px}
+  #back {color:var(--text)}
+  .sync {color:#526c53;font-size:12px}
+  .sync.warn {color:#80591a}
+  #view {width:100%;max-width:1440px;margin:0 auto;padding:28px 32px 40px}
+  #view[data-screen="team"],#view[data-screen="jobs"],#view[data-screen="feed"],#view[data-screen="flags"] {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-content:start;align-items:start;
+  }
+  #view[data-screen="team"]>*,#view[data-screen="jobs"]>*,#view[data-screen="feed"]>*,#view[data-screen="flags"]>* {grid-column:1/-1;min-width:0}
+  #view[data-screen="team"]>.card,#view[data-screen="jobs"]>.card,#view[data-screen="feed"]>.card,#view[data-screen="flags"]>.card {grid-column:auto;margin:0;height:100%;align-self:stretch}
+  #view[data-screen="team"]>.card:has(h3) {grid-column:1/-1}
+  #view[data-screen="team"]>h3,#view[data-screen="jobs"]>h3,#view[data-screen="feed"]>h3,#view[data-screen="flags"]>h3 {margin:8px 0 0}
+  #view[data-screen="team"]>.spread,#view[data-screen="jobs"]>.seg,#view[data-screen="feed"]>.seg {margin-bottom:0}
+  #view[data-screen="jobs"]>.btn.block {width:auto;justify-self:start;margin:0!important;min-width:160px}
+  #view[data-screen="job"],#view[data-screen="jobForm"],#view[data-screen="settings"],#view[data-screen="today"],#view[data-screen="templates"] {max-width:1060px}
+  .card {padding:18px}
+  h2 {font-size:24px}
+  h3 {font-size:18px}
+  .cal-week {min-height:106px;align-content:start;padding-bottom:8px}
+  .cal-day {font-size:14px;padding:7px 9px}
+  .cal-bar {font-size:13px;line-height:29px}
+  .sheet {align-items:center;padding:24px}
+  .sheet-card {max-width:720px;border-radius:16px;max-height:90vh;padding:24px}
+  .sheet-card .grab {display:none}
+  .toast {bottom:24px}
+  #app:not(.signed-in) #view {min-height:100vh;display:flex;align-items:center;justify-content:center}
+  .signin {width:100%;max-width:1000px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:stretch;background:#fff;border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 18px 55px rgba(35,30,20,.08)}
+  .signin-hero {margin:0;border:0;padding:52px 32px;display:flex;flex-direction:column;justify-content:center;min-height:390px}
+  .signin-hero img {max-width:390px}
+  .signin .card {margin:0;padding:44px 36px;box-shadow:none;border:0;border-radius:0;align-self:center}
+}
+@media (min-width:1500px) {
+  :root {--side-width:264px}
+  #view {padding:36px 44px 48px}
+  #view[data-screen="team"],#view[data-screen="jobs"],#view[data-screen="feed"],#view[data-screen="flags"] {grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
