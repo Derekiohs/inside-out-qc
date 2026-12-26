@@ -5,9 +5,10 @@
    database rules in firestore.rules and storage.rules are what protect the data.
    ownerEmails: sign-ins with these emails get the owner (tracking) view.
    Everyone else who signs in gets the field view. */
-window.IO_CONFIG = {
+globalThis.IO_CONFIG = {
   // Enable only after scoped activity functions and notices are verified in production.
   activityTrackingEnabled: false,
+  activityPushEnabled: false, // independent rollout gate
   firebase: {
     apiKey: 'AIzaSyCUVlc2v5rnAKCbRUKhd36W_x3mtqulcsU',
     authDomain: 'inside-out-qc.firebaseapp.com',

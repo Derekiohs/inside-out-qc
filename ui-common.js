@@ -152,7 +152,8 @@
       (proof.stale ? '<div class="pill warn">This file was ' + Math.round((proof.at - proof.takenAt) / 6e4) + ' min old when attached. It may be from the camera roll.</div>' : '') +
       (proof.lat ? '<div class="small" style="margin-top:6px"><a target="_blank" rel="noopener" href="https://maps.google.com/?q=' + proof.lat + ',' + proof.lng + '">Where it was taken' + (proof.acc ? ' (within ' + proof.acc + ' m)' : '') + '</a></div>' : '<div class="tiny">No location on this one.</div>') +
       '<div class="btn-row" style="margin-top:14px">' + (back ? '<button class="btn" data-action="open-step" data-job="' + esc(back.jobId) + '" data-step="' + esc(back.stepId) + '">Back to step</button>' : '') +
-      '<button class="btn" data-action="close-sheet">Close</button></div>',
+      '<button class="btn" data-action="download-proof" data-proof-ref="' + esc(p.join('|')) + '" disabled>Download file</button>' +
+      '<button class="btn" data-action="close-sheet">Close</button></div><div id="proof-download-status" class="small muted" role="status"></div>',
       function (card) {
         IOStore.mediaUrl(proof).then(function (url) {
           var v = card.querySelector('#viewer');
@@ -160,8 +161,21 @@
           v.innerHTML = proof.type === 'video'
             ? '<video src="' + esc(url) + '" controls playsinline autoplay></video>'
             : '<img src="' + esc(url) + '" alt="Proof photo"/>';
+          var download=card.querySelector('[data-action="download-proof"]');if(download)download.disabled=false;
+          var status=card.querySelector('#proof-download-status'),media=v.querySelector('img,video');
+          if(media)media.addEventListener('error',function(){v.innerHTML='<div class="empty" style="color:#fff">Preview unavailable on this device. Download the original file.</div>';});
+          if(status&&/^(https:\/\/firebasestorage\.googleapis\.com\/|blob:)/.test(url))status.innerHTML='<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open file in browser</a>';
         });
       });
+  };
+  IO.actions['download-proof'] = function(el){
+    var p=el.getAttribute('data-proof-ref').split('|'),job=IOStore.job(p[0]);if(!job)return;
+    var proof=(((job.state||{})[p[1]]||{}).proofs||[])[+p[2]];if(!proof)return;
+    el.disabled=true;IOStore.mediaBlob(proof).then(function(blob){
+      if(!blob)throw new Error('File is not available');
+      var ext=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/heic':'heic','image/heif':'heif','image/gif':'gif','video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm'})[blob.type]||'bin';
+      var a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download='IOHS-proof-'+String(proof.at||Date.now())+'.'+ext;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);
+    }).catch(function(){IO.toast('Download unavailable. Use Open file in browser, then Save or Share.');}).finally(function(){el.disabled=false;});
   };
   IO.actions['close-sheet'] = function () { IO.closeSheet(); };
 
@@ -332,6 +346,7 @@
         ? '<div class="btn-row"><button class="btn" data-action="capture" ' + a + '>+ Add another ' + word + '</button><button class="btn" data-action="uncheck-step" ' + a + '>Mark not done</button></div>'
         : '<button class="btn big block primary" data-action="capture" ' + a + '>' + (word === 'video' ? '&#9679; Record video' : '&#128247; Take photo') + '</button>';
     }
+    if(step.proof==='photo')action+='<button class="btn block" style="margin-top:8px" data-action="capture" data-library="true" '+a+'>Upload existing photo</button>';
     var idx = job.steps.indexOf(step);
     IO.openSheet(
       '<div class="tiny">' + esc(step.phase) + ' · step ' + (idx + 1) + ' of ' + job.steps.length + '</div>' +
@@ -409,7 +424,7 @@
     var job = IOStore.job(jobId), step = IO.findStep(job, stepId);
     var kind = step.proof === 'video' || step.proof === 'videoPair' ? 'video' : 'photo';
     IOMedia.warmGps();
-    IOMedia.pick(kind).then(function (file) {
+    IOMedia.pick(kind,el.getAttribute('data-library')==='true').then(function (file) {
       if (!file) return;
       if (kind === 'video' && IOMedia.videoTooBig(file) &&
         !confirm('This video is over ' + IOMedia.VIDEO_WARN_MB + ' MB and will be slow to upload. Keep it anyway? (Shorter clips work better.)')) return;

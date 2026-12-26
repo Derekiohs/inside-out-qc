@@ -228,6 +228,7 @@
         '<dt>Data</dt><dd>' + (IOStore.mode === 'firebase' ? 'Shared (Firebase), syncs live' : 'Local only: this device. See README to share between phones.') + '</dd>' +
         '<dt>Uploads waiting</dt><dd>' + IOStore.pending + '</dd></dl>' +
         '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="sign-out">Log out</button></div></div>' +
+        (owner && root.IOPush ? root.IOPush.settingsHtml() : '') +
         (owner && IOStore.mode === 'local' ? IO.loginsCardHtml() : '') +
         (owner ? '<div class="card"><b>Backup</b><div class="small muted">Download every job, template edit and setting as a file, or load one back in.</div>' +
           '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="export">Download backup</button><button class="btn" data-action="import">Load backup</button></div></div>' : '') +
