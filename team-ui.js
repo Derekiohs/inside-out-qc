@@ -105,7 +105,7 @@
       var members = directory.slice().sort(function (a,b) { return Number(b.active) - Number(a.active) || a.name.localeCompare(b.name); });
       var eligible = new Set(members.filter(function (m) { return m.active; }).map(function (m) { return m.uid; }));
       var unassigned = sorted(jobs.filter(function (j) { return j.status !== 'done' && !assignments(j).some(function (uid) { return eligible.has(uid); }); }));
-      return header + note + '<h3>Employees</h3>' + (members.length ? members.map(function (m) { return memberCard(m, jobs, flags, today); }).join('') : '<div class="empty">No employee accounts yet.</div>') +
+      return header + note + (root.IOActivity && root.IOActivity.reportHtml ? root.IOActivity.reportHtml() : '') + '<h3>Employees</h3>' + (members.length ? members.map(function (m) { return memberCard(m, jobs, flags, today); }).join('') : '<div class="empty">No employee accounts yet.</div>') +
         '<h3>Projects without active employee assignment (' + unassigned.length + ')</h3>' +
         (unassigned.length ? unassigned.map(function (j) { return jobCard(j, flags.filter(function (f) { return f.job.id === j.id; }), today, now); }).join('') : '<div class="empty">All open projects have an active employee assigned.</div>');
     },

@@ -31,18 +31,19 @@ test('active staff only; one start, bounded heartbeats, explicit end and no dupl
  const start=await h.api.activityPulse(h.req('f'));assert.equal(start.active,true);
  h.tick(30000);await h.api.activityPulse(h.req('f'));
  assert.equal(h.docs.get('activity/f').activeMs,0); // redundant early request does not write
- h.tick(90000);await h.api.activityPulse(h.req('f'));
+ h.tick(30000);await h.api.activityPulse(h.req('f'));
  h.tick(15000);await h.api.activityStop({...h.req('f'),data:{clientId:'test-tab-1',reason:'hidden'}});
  assert.equal(h.docs.get('activity/f').active,false);
- assert.equal(h.docs.get('activity/f').activeMs,135000);
- assert.equal(h.docs.get('activityDaily/2026-12-26_f').activeMs,135000);
+ assert.equal(h.docs.get('activity/f').activeMs,75000);
+ assert.equal(h.docs.get('activityDaily/2026-12-26_f').activeMs,75000);
  await h.api.activityStop(h.req('f'));assert.equal([...h.docs.keys()].filter(k=>k.startsWith('activityEvents/')).length,2);
 });
 test('expired session is ended at last heartbeat and next session opens separately',async()=>{
  const h=mock();h.docs.set('staff/f',{active:true,role:'field'});
- await h.api.activityPulse(h.req('f'));h.tick(120000);await h.api.activityPulse(h.req('f'));
- const last=h.docs.get('activity/f').lastSeenAt;h.tick(240000);await h.api.activityExpire();
- assert.equal(h.docs.get('activity/f').endedAt,last);assert.equal(h.docs.get('activity/f').activeMs,120000);
+ await h.api.activityPulse(h.req('f'));h.tick(60000);await h.api.activityPulse(h.req('f'));
+ const last=h.docs.get('activity/f').lastSeenAt;h.tick(119999);await h.api.activityExpire();assert.equal(h.docs.get('activity/f').active,true);
+ h.tick(1);await h.api.activityExpire();
+ assert.equal(h.docs.get('activity/f').endedAt,last);assert.equal(h.docs.get('activity/f').activeMs,60000);
  await h.api.activityPulse(h.req('f'));assert.equal(h.docs.get('activity/f').activeMs,0);
  h.docs.set('staff/f',{active:false,role:'field'});await assert.rejects(h.api.activityPulse(h.req('f')),e=>e.code==='permission-denied');
 });

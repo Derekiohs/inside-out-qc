@@ -2,9 +2,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),M=require('./activity-model');
 test('server credit bounded and stale sessions get no credit',()=>{
  assert.equal(M.credit(1000,31000),30000);
- assert.equal(M.credit(1000,121000),120000);
- assert.equal(M.credit(1000,210000),150000);
- assert.equal(M.credit(1000,242000),0);
+ assert.equal(M.credit(1000,61000),60000);
+ assert.equal(M.credit(1000,111000),75000);
+ assert.equal(M.credit(1000,122000),0);
  assert.equal(M.credit(1000,900),0);
 });
 test('Katy-local midnight split attributes activity to the right days',()=>{

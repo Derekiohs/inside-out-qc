@@ -3,12 +3,12 @@
 (function(root){
   'use strict';
   var IO=root.IO, esc=IO.esc, enabled=!!(root.IO_CONFIG&&root.IO_CONFIG.activityTrackingEnabled===true);
-  var api=root.IOActivity={enabled:enabled,memberHtml:function(){return '';},watchTeam:function(){},refreshTeam:function(){}};
+  var api=root.IOActivity={enabled:enabled,memberHtml:function(){return '';},reportHtml:function(){return '';},watchTeam:function(){},refreshTeam:function(){}};
   if(!enabled)return; // no network imports, listeners or timers during disabled rollout
 
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=120000, STALE=240000;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=60000, STALE=120000;
   var sdk=null, loading=null, ctx=null, ownerWatch=null, presence=new Map(), daily=new Map();
-  var readyPeople=false, readyDaily=false, error=false, lastDraw=0;
+  var readyPeople=false, readyDaily=false, error=false, lastDraw=0, weekly=null;
   var dayFmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
   function dayKey(ms){var p={};dayFmt.formatToParts(new Date(ms)).forEach(function(x){p[x.type]=x.value;});return p.year+'-'+p.month+'-'+p.day;}
   function duration(ms){var min=Math.floor(Math.max(0,Number(ms)||0)/60000);return Math.floor(min/60)+'h '+min%60+'m';}
@@ -66,7 +66,7 @@
   }
   function clearWatch(){
     var w=ownerWatch;ownerWatch=null;if(w)w.unsub.forEach(function(f){f();});
-    presence=new Map();daily=new Map();readyPeople=false;readyDaily=false;error=false;
+    presence=new Map();daily=new Map();readyPeople=false;readyDaily=false;error=false;weekly=null;
   }
   function validWatch(w){return ownerWatch===w&&matches(w.ctx)&&teamVisible();}
   function watchTeam(){
@@ -105,6 +105,29 @@
       else if(ownerWatch)clearWatch();
     }
   }
+  function previousWeek(){
+    var day=new Date(dayKey(Date.now())+'T12:00:00Z');day.setUTCDate(day.getUTCDate()-((day.getUTCDay()+6)%7)-7);
+    var first=day.toISOString().slice(0,10);day.setUTCDate(day.getUTCDate()+6);return {first:first,last:day.toISOString().slice(0,10)};
+  }
+  function reportRows(rows){
+    var people=new Map();rows.forEach(function(d){if(typeof d.uid!=='string')return;var p=people.get(d.uid)||{name:d.name||'Employee',ms:0,sessions:0};p.ms+=Math.max(0,Number(d.activeMs)||0);p.sessions+=Math.max(0,Number(d.sessions)||0);people.set(d.uid,p);});
+    return Array.from(people.values()).sort(function(a,b){return String(a.name).localeCompare(String(b.name));});
+  }
+  function reportList(rows){return rows.length?rows.map(function(p){return '<div class="spread small" style="margin-top:6px"><span>'+esc(p.name)+'</span><span>'+esc(duration(p.ms))+' · '+esc(p.sessions)+' starts</span></div>';}).join(''):'<p class="small muted">No recorded activity for this period.</p>';}
+  api.reportHtml=function(){
+    if(!teamVisible())return '';
+    var html='<div class="card"><h3>Employee activity</h3><div class="small muted">Today · '+esc(dayKey(Date.now()))+'</div>';
+    html+=error||!navigator.onLine?'<p class="small muted">Activity unavailable</p>':!readyDaily?'<p class="small muted">Loading activity…</p>':reportList(reportRows(Array.from(daily.values())));
+    html+='<div class="spread" style="margin-top:14px"><b>Previous week</b><button class="btn sm" data-action="activity-weekly"'+(weekly&&weekly.pending?' disabled':'')+'>'+(weekly&&weekly.rows?'Refresh report':'View report')+'</button></div>';
+    if(weekly){html+='<div class="small muted">'+esc(weekly.first)+' – '+esc(weekly.last)+'</div>'+(weekly.pending?'<p class="small muted">Loading report…</p>':weekly.error?'<p class="small muted">Unable to load report. Try again when connected.</p>':reportList(weekly.rows)+(weekly.truncated?'<p class="small muted">Report is incomplete: result limit reached.</p>':''));}
+    return html+'<p class="tiny muted" style="margin-top:8px">Estimated foreground app activity, not hours worked.</p></div>';
+  };
+  IO.actions['activity-weekly']=function(){
+    if(!teamVisible()||!ctx||!navigator.onLine||(weekly&&weekly.pending))return;
+    var c=ctx,range=previousWeek(),request=weekly={first:range.first,last:range.last,pending:true};drawTeam();
+    function valid(){return weekly===request&&matches(c)&&teamVisible();}
+    openSdk().then(function(s){if(!valid())return null;var fs=s.fs;return fs.getDocsFromServer(fs.query(fs.collection(s.db,'activityDaily'),fs.where('day','>=',range.first),fs.where('day','<=',range.last),fs.limit(1000)));}).then(function(snap){if(!snap||!valid())return;request.pending=false;request.rows=reportRows(snap.docs.map(function(d){return d.data();}));request.truncated=snap.docs.length>=1000;drawTeam();},function(){if(valid()){request.pending=false;request.error=true;drawTeam();}});
+  };
   api.watchTeam=watchTeam;
   api.refreshTeam=function(){if(teamVisible()){clearWatch();watchTeam();}};
   api.memberHtml=function(uid,accountActive,detailed){

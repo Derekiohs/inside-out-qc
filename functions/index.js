@@ -83,7 +83,7 @@ exports.activityStop=onCall({region:REGION,minInstances:0,maxInstances:2,timeout
   });
 });
 // A closed browser cannot reliably send a final request. Expire stale heartbeats.
-exports.activityExpire=onSchedule({schedule:'*/5 * * * *',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async()=>{
+exports.activityExpire=onSchedule({schedule:'* * * * *',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async()=>{
   const stale=await coll('activity').where('active','==',true).get();
   for(const doc of stale.docs){
     const observed=doc.data();
