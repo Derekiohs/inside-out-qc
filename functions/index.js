@@ -16,7 +16,7 @@ async function role(req,expected){
   const uid=req.auth?.uid;
   if(!uid)throw new HttpsError('unauthenticated','Sign in first.');
   const snap=await coll('staff').doc(uid).get(),staff=snap.data();
-  if(!staff||staff.active!==true||staff.role!==expected)throw new HttpsError('permission-denied','Active '+expected+' account required.');
+  if(!staff||staff.active!==true||(expected==='field'?!['field','supervisor'].includes(staff.role):staff.role!==expected))throw new HttpsError('permission-denied','Active '+expected+' account required.');
   return {uid,staff};
 }
 function client(req){
@@ -46,7 +46,7 @@ exports.activityPulse=onCall({region:REGION,maxInstances:5},async req=>{
     // Read membership in the transaction so revocation cannot race a write.
     const [membership,snap]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref)]);
     const authorized=membership.data();
-    if(authorized?.active!==true||authorized.role!=='field')throw new HttpsError('permission-denied','Staff access revoked.');
+    if(authorized?.active!==true||!['field','supervisor'].includes(authorized.role))throw new HttpsError('permission-denied','Staff access revoked.');
     const old=snap.data(),now=Date.now();
     if(old?.active&&now-old.lastSeenAt<=M.STALE_MS){
       if(now-old.lastSeenAt<M.MIN_HEARTBEAT_MS)return {active:true,sessionId:old.sessionId};
@@ -72,7 +72,7 @@ exports.activityStop=onCall({region:REGION,maxInstances:5},async req=>{
   const reason=['hidden','idle','logout','closed'].includes(req.data?.reason)?req.data.reason:'closed';
   return db.runTransaction(async tx=>{
     const [membership,snap]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref)]);
-    if(membership.data()?.active!==true||membership.data()?.role!=='field')throw new HttpsError('permission-denied','Staff access revoked.');
+    if(membership.data()?.active!==true||!['field','supervisor'].includes(membership.data()?.role))throw new HttpsError('permission-denied','Staff access revoked.');
     const state=snap.data(),now=Date.now();
     if(!state?.active||state.clientId!==clientId)return {active:false};
     const delta=M.credit(state.lastSeenAt,now),end=now-state.lastSeenAt>M.STALE_MS?state.lastSeenAt:now;

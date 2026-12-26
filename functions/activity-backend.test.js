@@ -58,3 +58,12 @@ test('daily report event is idempotent and configured owner receives one mocked 
  assert.equal(h.calls.filter(x=>x[0]==='sms').length,1);assert.equal(h.calls.filter(x=>x[0]==='push').length,1);
  assert.equal(h.docs.get('activityDelivery/'+eventId+'_sms').status,'accepted');
 });
+
+test('supervisor is tracked as staff but cannot register owner push',async()=>{
+ const h=mock();h.docs.set('staff/s',{active:true,role:'supervisor',name:'Synthetic Supervisor'});
+ await h.api.activityPulse(h.req('s'));h.tick(30000);await h.api.activityStop(h.req('s'));
+ assert.equal(h.docs.get('activity/s').activeMs,30000);
+ await assert.rejects(h.api.activityPushConfig(h.req('s')),e=>e.code==='permission-denied');
+ h.docs.set('staff/s',{active:false,role:'supervisor'});
+ await assert.rejects(h.api.activityPulse(h.req('s')),e=>e.code==='permission-denied');
+});

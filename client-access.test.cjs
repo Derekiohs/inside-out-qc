@@ -135,3 +135,34 @@ test('device media queue belongs to the capturing UID and legacy evidence is ret
   assert.equal(await h.api.mediaUrl({localKey:'legacy'}),null);
   assert.equal(h.records.has(key),true);assert.equal(h.records.has('legacy'),true);
 });
+
+test('supervisor can create and manage assigned projects but not administer company',async()=>{
+  const h=harness(); await h.api.init(); await h.login('supervisor','supervisor');
+  const q=h.subs.find(s=>s.active&&s.target.name==='jobs');
+  assert.deepEqual(JSON.parse(JSON.stringify(q.target.where)),['assignedUids','array-contains','supervisor']);
+  const created=await h.api.createJob({name:'new',id:'chosen-by-client',assignedUids:['other']});
+  assert.notEqual(created.id,'chosen-by-client'); assert.deepEqual(JSON.parse(JSON.stringify(created.assignedUids)),['supervisor']);
+  h.publish('jobs',[{id:'mine',data:{assignedUids:['supervisor'],state:{}}},{id:'other',data:{assignedUids:['other'],state:{}}}],false);
+  assert.equal(h.api.jobs().length,1);
+  await h.api.updateJob('mine',{name:'renamed'});
+  await assert.rejects(h.api.updateJob('other',{name:'unauthorized'}),/Job not found/);
+  await assert.rejects(h.api.updateJob('mine',{assignedUids:['other']}),/permission/);
+  await assert.rejects(h.api.deleteJob('mine'),/permission/);
+  await assert.rejects(h.api.saveSettings({companyName:'bad'}),/permission/);
+  await assert.rejects(h.api.saveTemplate({id:'secret'}),/permission/);
+  assert.throws(()=>h.api.exportAll(),/owner/);
+  h.setDocs([{id:'worker',data:()=>({role:'field',active:true,name:'Worker'})},{id:'another-supervisor',data:()=>({role:'supervisor',active:true})},{id:'inactive',data:()=>({role:'field',active:false})}]);
+  const eligible=await h.api.staffMembers();assert.equal(eligible.length,1);
+  await h.api.assignJob('mine',['worker']);assert.deepEqual(JSON.parse(JSON.stringify(h.writes.at(-1)[2].assignedUids)),['supervisor','worker']);
+  await assert.rejects(h.api.assignJob('mine',['another-supervisor']),/active field/);
+  await assert.rejects(h.api.assignJob('mine',['inactive']),/active field/);
+  h.publish('jobs',[{id:'mine',data:{assignedUids:['supervisor','another-supervisor']}}],false);
+  await assert.rejects(h.api.assignJob('mine',['worker']),/owner must manage/);
+});
+test('owner can assign supervisors; staff cannot promote themselves',async()=>{
+  const h=harness();await h.api.init();await h.login('owner','owner');
+  h.publish('jobs',[{id:'mine',data:{assignedUids:[]}}],false);
+  h.setDocs([{id:'supervisor',data:()=>({role:'supervisor',active:true,name:'Supervisor'})}]);
+  await h.api.assignJob('mine',['supervisor']);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.writes.at(-1)[2].assignedUids)),['supervisor']);
+});

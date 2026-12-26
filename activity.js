@@ -21,7 +21,8 @@
   function call(name,data){return openSdk().then(function(s){return s.fn.httpsCallable(s.functions,name)(data||{});}).then(function(x){return x.data;});}
   function draw(){if(IO.role()==='owner'&&IO.state&&(IO.state.view==='feed'||IO.state.view==='activity'))IO.render(false);}
   function resetData(){subscriptions.forEach(function(f){f();});subscriptions=[];people=[];daily=[];events=[];eventSeen=new Set();eventInitial=false;problem='';}
-  function fieldEligible(){return !signingOut&&currentRole==='field'&&IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='field'&&document.visibilityState==='visible'&&navigator.onLine&&Date.now()-lastInput<idleMs;}
+  function trackedRole(r){return r==='field'||r==='supervisor';}
+  function fieldEligible(){return !signingOut&&trackedRole(currentRole)&&IOStore.mode==='firebase'&&IOStore.user&&trackedRole(IOStore.user.role)&&document.visibilityState==='visible'&&navigator.onLine&&Date.now()-lastInput<idleMs;}
   function recordError(e){problem=(e&&e.message)||'Activity service unavailable';draw();}
   function pulse(force){
     if(!fieldEligible()||sending||queuedStop||(!force&&Date.now()-lastPulse<beatMs))return;
@@ -30,7 +31,7 @@
       .finally(function(){sending=false;if(queuedStop){var reason=queuedStop;queuedStop=null;stop(reason);}else if(version===generation&&!fieldEligible())stop('hidden');});
   }
   function stop(reason){
-    if(currentRole!=='field'||!clientId)return Promise.resolve();
+    if(!trackedRole(currentRole)||!clientId)return Promise.resolve();
     if(sending){queuedStop=reason;return Promise.resolve();}
     if(!active)return Promise.resolve();
     active=false;lastPulse=0;
@@ -42,9 +43,9 @@
       queuedStop=null;
     });
   }
-  function input(){if(currentRole==='field'&&document.visibilityState==='visible'){lastInput=Date.now();if(!active)pulse(true);}}
+  function input(){if(trackedRole(currentRole)&&document.visibilityState==='visible'){lastInput=Date.now();if(!active)pulse(true);}}
   function tick(){
-    if(currentRole==='field'){
+    if(trackedRole(currentRole)){
       if(fieldEligible())pulse(false);else if(active)stop(document.visibilityState==='visible'?'idle':'hidden');
     }
     if(currentRole==='owner'){
@@ -81,7 +82,7 @@
     if(key===userKey)return;
     generation++;userKey=key;currentRole=key?u.role:null;signingOut=false;active=false;queuedStop=null;lastPulse=0;lastInput=Date.now();
     resetData();
-    if(currentRole==='field'){
+    if(trackedRole(currentRole)){
       clientId=typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():('tab_'+Date.now()+'_'+Math.random().toString(36).slice(2));
       pulse(true);
     }else if(currentRole==='owner'){clientId=null;watchOwner(generation);}
@@ -152,16 +153,16 @@
   var origSignOut=IO.actions['sign-out'];
   IO.actions['sign-out']=function(){
     signingOut=true;
-    var cleanup=currentRole==='field'?stop('logout'):currentRole==='owner'?disablePush():Promise.resolve();
+    var cleanup=trackedRole(currentRole)?stop('logout'):currentRole==='owner'?disablePush():Promise.resolve();
     Promise.race([cleanup.catch(function(){}),new Promise(function(r){setTimeout(r,1800);})]).then(function(){origSignOut();});
   };
   document.addEventListener('pointerdown',input,{passive:true});
   document.addEventListener('keydown',input,{passive:true});
   document.addEventListener('touchstart',input,{passive:true});
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){if(currentRole==='field'){lastInput=Date.now();pulse(true);}}else stop('hidden');});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){if(trackedRole(currentRole)){lastInput=Date.now();pulse(true);}}else stop('hidden');});
   window.addEventListener('pagehide',function(){stop('closed');});
   window.addEventListener('online',function(){if(fieldEligible())pulse(true);});
-  window.addEventListener('offline',function(){if(currentRole==='field')active=false;});
+  window.addEventListener('offline',function(){if(trackedRole(currentRole))active=false;});
   IOStore.onChange(syncUser);
   timer=setInterval(tick,5000);
 })(window);

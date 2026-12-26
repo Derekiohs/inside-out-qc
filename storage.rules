@@ -11,7 +11,7 @@ service firebase.storage {
       let job = firestore.get(/databases/(default)/documents/jobs/$(jobId)).data;
       return staff.active == true && job is map
         && (staff.role == 'owner'
-          || (staff.role == 'field' && request.auth.uid in job.assignedUids));
+          || ((staff.role == 'field' || staff.role == 'supervisor') && request.auth.uid in job.assignedUids));
     }
     match /jobs/{jobId}/{stepId}/{file} {
       allow get: if canAccessJob(jobId);

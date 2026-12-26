@@ -13,26 +13,51 @@ service cloud.firestore {
     }
     function owner() { return hasRole('owner'); }
     function field() { return hasRole('field'); }
-    function team() { return owner() || field(); }
+    function supervisor() { return hasRole('supervisor'); }
+    function team() { return owner() || field() || supervisor(); }
     function assigned() {
-      return field() && request.auth.uid in resource.data.assignedUids;
+      return (field() || supervisor()) && request.auth.uid in resource.data.assignedUids;
     }
     function validAssignments() {
       return request.resource.data.assignedUids is list;
+    }
+    // Supervisors can assign at most four active field users alongside themselves.
+    // Bounded membership lookups stay within the per-request Firestore access limit.
+    function fieldMember(uid) {
+      let member = get(/databases/$(database)/documents/staff/$(uid)).data;
+      return member.role == 'field' && member.active == true;
+    }
+    function validAssignee(uids, i) {
+      return uids.size() <= i || uids[i] == request.auth.uid || (uids[i] is string && fieldMember(uids[i]));
+    }
+    function supervisorAssignments(uids) {
+      return uids is list && uids.size() >= 1 && uids.size() <= 5
+        && request.auth.uid in uids && uids.toSet().size() == uids.size()
+        && validAssignee(uids,0) && validAssignee(uids,1) && validAssignee(uids,2)
+        && validAssignee(uids,3) && validAssignee(uids,4);
+    }
+    function supervisorEdit() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return supervisor() && assigned()
+        && affected.hasOnly(['name','client','phone','address','startDate','dueDate','notes','status',
+          'steps','templateIds','state','updatedAt','assignedUids'])
+        && (!affected.hasAny(['assignedUids']) ||
+          (supervisorAssignments(resource.data.assignedUids)
+            && supervisorAssignments(request.resource.data.assignedUids)));
     }
     // Membership and role changes require a trusted administrator; clients
     // (including owners) cannot grant themselves or others access.
     match /staff/{uid} {
       allow get: if request.auth != null
-        && (request.auth.uid == uid || owner());
-      allow list: if owner();
+        && (request.auth.uid == uid || owner() || (supervisor() && resource.data.role == 'field' && resource.data.active == true));
+      allow list: if owner() || (supervisor() && resource.data.role == 'field' && resource.data.active == true);
       allow write: if false;
     }
     match /jobs/{jobId} {
       allow read: if owner() || assigned();
-      allow create: if owner() && validAssignments();
-      allow update: if (owner() && validAssignments()) ||
-        (assigned()
+      allow create: if (owner() && validAssignments()) || (supervisor() && supervisorAssignments(request.resource.data.assignedUids));
+      allow update: if (owner() && validAssignments()) || supervisorEdit() ||
+        (field() && assigned()
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['state', 'updatedAt'])
           && request.resource.data.state is map
