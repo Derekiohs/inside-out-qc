@@ -56,7 +56,8 @@
     return '<button class="card tap block" style="width:100%;text-align:left;color:inherit" data-action="team-member" data-uid="' + esc(m.uid) + '">' +
       '<div class="spread"><b>' + esc(m.name) + '</b><span class="pill">' + (m.active ? 'Active account' : 'Inactive account') + '</span></div>' +
       '<div class="small muted">' + roleName(m) + ' · ' + mine.length + ' assigned projects</div>' +
-      statLine(statistics(mine, flags.filter(function (f) { return mineIds.has(f.job.id); }), today)) + '</button>';
+      statLine(statistics(mine, flags.filter(function (f) { return mineIds.has(f.job.id); }), today)) +
+      (root.IOActivity ? root.IOActivity.memberHtml(m.uid, m.active, false) : '') + '</button>';
   }
   function jobCard(j, flags, today, now) {
     var next = IOJobs.nextSteps(j, now).next, last = IOJobs.lastActivity(j);
@@ -86,7 +87,8 @@
       if (failed) return header + '<div class="empty">Unable to load the staff directory. Check your connection and tap Refresh.</div>';
       if (!directory || !IOStore.jobsReady) return header + '<div class="empty">Loading verified staff and projects…</div>';
       var jobs = IOStore.jobs(), now = Date.now(), today = IOJobs.dayKey(now), flags = IOJobs.flags(jobs, now);
-      var note = '<p class="small muted">QC progress is shared across assigned projects, not individual completion. Live app activity tracking is not enabled.</p>';
+      var note = '<p class="small muted">QC progress is shared across assigned projects, not individual completion. ' +
+        (root.IOActivity && root.IOActivity.enabled ? 'Activity estimates are foreground app use, not hours worked.' : 'Live app activity tracking is not enabled.') + '</p>';
       if (p.uid) {
         var member = directory.find(function (m) { return m.uid === p.uid; });
         if (!member) return header + '<button class="btn sm" data-action="team-all">Back to team</button><div class="empty">Staff member not available.</div>';
@@ -96,6 +98,7 @@
         return header + '<button class="btn sm" data-action="team-all" style="margin-bottom:12px">Back to team</button>' +
           '<div class="card"><div class="spread"><h3>' + esc(member.name) + '</h3><span class="pill">' + (member.active ? 'Active account' : 'Inactive account') + '</span></div>' +
           '<div class="small muted">' + roleName(member) + ' · ' + mine.length + ' assigned projects</div>' + statLine(statistics(mine, myFlags, today)) +
+          (root.IOActivity ? root.IOActivity.memberHtml(member.uid, member.active, true) : '') +
           '<p class="small" style="margin-top:8px">' + (member.role === 'supervisor' ? 'Responsibilities: project creation, field coordination, QC documentation and assigned project follow-through.' : 'Responsibilities: assigned project QC, checklists and proof documentation.') + '</p></div>' +
           note + '<h3>Assigned projects</h3>' + (mine.length ? mine.map(function (j) { return jobCard(j, myFlags.filter(function (f) { return f.job.id === j.id; }), today, now); }).join('') : '<div class="empty">No assigned projects yet.</div>');
       }
@@ -106,11 +109,12 @@
         '<h3>Projects without active employee assignment (' + unassigned.length + ')</h3>' +
         (unassigned.length ? unassigned.map(function (j) { return jobCard(j, flags.filter(function (f) { return f.job.id === j.id; }), today, now); }).join('') : '<div class="empty">All open projects have an active employee assigned.</div>');
     },
-    after: function () { loadDirectory(); }
+    after: function () { loadDirectory(); if (root.IOActivity) root.IOActivity.watchTeam(); }
   };
   IO.actions['team-refresh'] = function () {
     if (!syncIdentity()) return;
-    generation++; pending = false; failed = false; directory = null; fetchedAt = 0; IO.render(false);
+    generation++; pending = false; failed = false; directory = null; fetchedAt = 0;
+    if (root.IOActivity) root.IOActivity.refreshTeam(); IO.render(false);
   };
   IO.actions['team-member'] = function (el) {
     if (!syncIdentity() || !directory) return;

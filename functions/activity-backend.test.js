@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),M=require('./activity-model');
 function mock(){
- const docs=new Map();let now=Date.parse('2026-12-26T14:00:00Z'),seq=0,calls=[];
+ const docs=new Map([['activityConfig/main',{trackingEnabled:true}]]);let now=Date.parse('2026-12-26T14:00:00Z'),seq=0,calls=[];
  const ref=(key)=>({key,async get(){return snap(key);},async set(data,o){write(key,data,o?.merge);},async update(data){write(key,data,true);},async delete(){docs.delete(key);}});
  function snap(key){return {id:key.split('/').at(-1),ref:ref(key),exists:docs.has(key),data:()=>structuredClone(docs.get(key))};}
  function write(key,data,merge){const prev=merge?docs.get(key)||{}:{},next={...prev};for(const [k,v] of Object.entries(data))next[k]=v&&v.increment!==undefined?(next[k]||0)+v.increment:v;docs.set(key,structuredClone(next));}
@@ -66,4 +66,15 @@ test('supervisor is tracked as staff but cannot register owner push',async()=>{
  await assert.rejects(h.api.activityPushConfig(h.req('s')),e=>e.code==='permission-denied');
  h.docs.set('staff/s',{active:false,role:'supervisor'});
  await assert.rejects(h.api.activityPulse(h.req('s')),e=>e.code==='permission-denied');
+});
+
+test('tracking fails closed unless a trusted administrator enables it; stop can still close a session',async()=>{
+ const h=mock();h.docs.set('staff/s',{active:true,role:'supervisor'});
+ h.docs.delete('activityConfig/main');
+ await assert.rejects(h.api.activityPulse(h.req('s')),e=>e.code==='failed-precondition');
+ assert.equal(h.docs.has('activity/s'),false);
+ h.docs.set('activityConfig/main',{trackingEnabled:true});await h.api.activityPulse(h.req('s'));
+ h.docs.set('activityConfig/main',{trackingEnabled:false});h.tick(12000);
+ await assert.rejects(h.api.activityPulse(h.req('s')),e=>e.code==='failed-precondition');
+ await h.api.activityStop(h.req('s'));assert.equal(h.docs.get('activity/s').active,false);
 });

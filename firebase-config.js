@@ -6,6 +6,8 @@
    ownerEmails: sign-ins with these emails get the owner (tracking) view.
    Everyone else who signs in gets the field view. */
 window.IO_CONFIG = {
+  // Enable only after scoped activity functions and notices are verified in production.
+  activityTrackingEnabled: false,
   firebase: {
     apiKey: 'AIzaSyCUVlc2v5rnAKCbRUKhd36W_x3mtqulcsU',
     authDomain: 'inside-out-qc.firebaseapp.com',

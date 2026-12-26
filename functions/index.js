@@ -44,9 +44,10 @@ exports.activityPulse=onCall({region:REGION,maxInstances:5},async req=>{
   const {uid,staff}=await role(req,'field'),clientId=client(req),name=M.safeName(staff),ref=coll('activity').doc(uid);
   return db.runTransaction(async tx=>{
     // Read membership in the transaction so revocation cannot race a write.
-    const [membership,snap]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref)]);
+    const [membership,snap,config]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref),tx.get(coll('activityConfig').doc('main'))]);
     const authorized=membership.data();
     if(authorized?.active!==true||!['field','supervisor'].includes(authorized.role))throw new HttpsError('permission-denied','Staff access revoked.');
+    if(config.data()?.trackingEnabled!==true)throw new HttpsError('failed-precondition','Activity tracking is not enabled.');
     const old=snap.data(),now=Date.now();
     if(old?.active&&now-old.lastSeenAt<=M.STALE_MS){
       if(now-old.lastSeenAt<M.MIN_HEARTBEAT_MS)return {active:true,sessionId:old.sessionId};
