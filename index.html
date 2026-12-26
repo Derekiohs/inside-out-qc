@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<meta name="apple-mobile-web-app-title" content="Inside Out"/>
+<meta name="theme-color" content="#1d4a72"/>
+<title>Inside Out QC</title>
+<link rel="manifest" href="manifest.json"/>
+<link rel="icon" href="icon-192.png"/>
+<link rel="apple-touch-icon" href="icon-192.png"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@300;500;600;700&display=swap"/>
+<link rel="stylesheet" href="styles/app.css?v=6"/>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <button id="back" class="icon-btn" data-action="back" aria-label="Back" hidden>&#8249;</button>
+    <div class="brand"><img class="brand-mark" src="img/mark-white.png" alt="Inside Out Home Solutions"/><span id="title">Inside Out</span></div>
+    <span id="sync" class="sync" title="Sync status"></span>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav id="nav" hidden></nav>
+</div>
+<div id="sheet" class="sheet" hidden><div class="sheet-card" role="dialog" aria-modal="true"></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<input id="cam-photo" type="file" accept="image/*" capture="environment" hidden/>
+<input id="cam-video" type="file" accept="video/*" capture="environment" hidden/>
+<input id="import-file" type="file" accept="application/json" hidden/>
+
+<script src="scripts/firebase-config.js?v=1"></script>
+<script src="scripts/templates-data.js?v=1"></script>
+<script src="scripts/templates-model.js?v=1"></script>
+<script src="scripts/calendar-model.js?v=1"></script>
+<script src="scripts/jobs-model.js?v=5"></script>
+<script src="scripts/store.js?v=4"></script>
+<script src="scripts/media.js?v=1"></script>
+<script src="scripts/ui-common.js?v=4"></script>
+<script src="scripts/field-ui.js?v=5"></script>
+<script src="scripts/owner-ui.js?v=5"></script>
+<script src="scripts/calendar-ui.js?v=2"></script>
+<script src="scripts/templates-ui.js?v=1"></script>
+<script src="scripts/app.js?v=5"></script>
+</body>
+</html>

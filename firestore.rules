@@ -1,0 +1,24 @@
+rules_version = '2';
+// Inside Out QC database rules.
+// Anyone with a login can use the app. Logins are only made by the owner in
+// Firebase console > Authentication > Users (sign-up is turned off), so adding a
+// new crew member is just adding a user there.
+// The owner email below is the only one that can change templates or delete jobs.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function team()  { return request.auth != null && request.auth.token.email != null; }
+    function owner() { return team() && request.auth.token.email.lower() in ['derek@insideouths.com']; }
+
+    match /jobs/{jobId} {
+      allow read, create, update: if team();
+      allow delete: if owner();
+    }
+    match /templates/{id} {
+      allow read: if team();
+      allow write: if owner();
+    }
+    match /config/{id} {
+      allow read, write: if team();
+    }
+  }
+}

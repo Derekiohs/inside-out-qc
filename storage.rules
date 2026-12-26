@@ -1,0 +1,16 @@
+rules_version = '2';
+// Inside Out QC file storage rules (photos and videos).
+// Anyone with a login (made by the owner in Firebase > Authentication > Users).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function team() { return request.auth != null && request.auth.token.email != null; }
+    match /jobs/{jobId}/{stepId}/{file} {
+      allow read: if team();
+      // New files only (proof can't be swapped later), photos or videos, under 300 MB.
+      allow create: if team()
+        && request.resource.size < 300 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+      allow update, delete: if false;
+    }
+  }
+}
