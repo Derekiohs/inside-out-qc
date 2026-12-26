@@ -12,7 +12,7 @@ firebase.initializeApp(self.IO_CONFIG.firebase);
 firebase.messaging().onBackgroundMessage(function(payload){
   var d=payload.data;if(!d||d.activity!=='1')return;
   return self.registration.showNotification(String(d.title||'IOHS activity').slice(0,100),{
-    body:'Open Inside Out QC to view employee activity.',icon:new URL('../icon-192.png',self.registration.scope).href,
+    body:d.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':d.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('../icon-192.png',self.registration.scope).href,
     tag:'io-activity-'+String(d.eventId||'alert').slice(0,120),data:{activity:true}
   });
 });

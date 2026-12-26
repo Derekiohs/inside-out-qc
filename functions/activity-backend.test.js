@@ -12,6 +12,8 @@ function mock(){
  const stub={
   'firebase-admin/app':{initializeApp(){}},
   'firebase-admin/firestore':{getFirestore:()=>db,FieldValue:{increment:n=>({increment:n})}},
+  'firebase-admin/storage':{getStorage:()=>({bucket:()=>({file:name=>({save:async (data)=>{calls.push(['photo',name,data.length]);}})})})},
+  'firebase-functions/v2/storage':{onObjectFinalized:(o,f)=>f},
   'firebase-admin/messaging':{getMessaging:()=>({sendEachForMulticast:async m=>{calls.push(['push',m]);return {successCount:m.tokens.length,failureCount:0,responses:m.tokens.map(()=>({success:true}))};}})},
   'firebase-functions/v2/https':{onCall:(o,f)=>f,HttpsError:MockError},
   'firebase-functions/v2/firestore':{onDocumentCreated:(o,f)=>f},
@@ -80,4 +82,28 @@ test('tracking fails closed unless a trusted administrator enables it; stop can 
  h.docs.set('activityConfig/main',{trackingEnabled:false});h.tick(12000);
  await assert.rejects(h.api.activityPulse(h.req('s')),e=>e.code==='failed-precondition');
  await h.api.activityStop(h.req('s'));assert.equal(h.docs.get('activity/s').active,false);
+});
+
+test('new photo upload event is gated, file-type filtered and deduplicated',async()=>{
+ const h=mock(),e={data:{name:'jobs/a/s/one.jpg',contentType:'image/jpeg',generation:'1'}};
+ await h.api.activityPhotoUploaded(e);assert.equal([...h.docs.keys()].filter(k=>k.startsWith('activityEvents/')).length,0);
+ h.docs.set('activityConfig/main',{pushEnabled:true,photoPushEnabled:true,recipientUid:'o'});
+ await h.api.activityPhotoUploaded({data:{name:'jobs/a/s/clip.mov',contentType:'video/quicktime'}});
+ await h.api.activityPhotoUploaded({data:{name:'activity-tests/sample.jpg',contentType:'image/jpeg'}});
+ await h.api.activityPhotoUploaded(e);await h.api.activityPhotoUploaded(e);
+ const ev=[...h.docs.entries()].filter(([k])=>k.startsWith('activityEvents/'));assert.equal(ev.length,1);assert.equal(ev[0][1].type,'photo');
+});
+test('owner test photo is synthetic, rate limited and delivered through normal push pipeline',async()=>{
+ const h=mock();h.docs.set('staff/o',{active:true,role:'owner'});h.docs.set('staff/f',{active:true,role:'field'});
+ h.docs.set('activityConfig/main',{pushEnabled:true,photoPushEnabled:true,recipientUid:'o'});
+ await assert.rejects(h.api.activityTestPhoto(h.req('f')),e=>e.code==='permission-denied');
+ await assert.rejects(h.api.activityTestPhoto(h.req('o')),e=>e.code==='failed-precondition');
+ h.docs.set('activityPushTokens/t',{uid:'o',token:'synthetic token'});
+ const result=await h.api.activityTestPhoto(h.req('o'));assert.equal(result.ok,true);
+ assert.match(h.calls[0][1],/^activity-tests\/sample-/);assert.ok(h.calls[0][2]>0);
+ const event=h.docs.get('activityEvents/'+result.eventId);assert.equal(event.type,'photoTest');
+ assert.equal([...h.docs.keys()].filter(k=>k.startsWith('jobs/')).length,0);
+ await h.api.activityNotify({data:{data:()=>event},params:{eventId:result.eventId}});
+ assert.equal(h.calls[1][0],'push');assert.equal(h.calls[1][1].data.title,'TEST: Photo uploaded');
+ await assert.rejects(h.api.activityTestPhoto(h.req('o')),e=>e.code==='resource-exhausted');
 });
