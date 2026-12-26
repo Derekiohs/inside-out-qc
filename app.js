@@ -39,7 +39,7 @@
   IO.actions.back = function () { IO.back(); };
 
   // ── Sign-in ───────────────────────────────────────────────────────────────
-  var HERO = '<div class="signin-hero"><img src="img/logo-color.png" alt="Inside Out Home Solutions LLC"/>' +
+  var HERO = '<div class="signin-hero"><img src="logo-color.png" alt="Inside Out Home Solutions LLC"/>' +
     '<div class="tag">Turning Dreams into Reality</div><div class="app">Quality control</div></div>';
 
   IO.views.signin = {

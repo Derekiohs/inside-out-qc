@@ -192,7 +192,7 @@
         (owner && IOStore.mode === 'local' ? IO.loginsCardHtml() : '') +
         (owner ? '<div class="card"><b>Backup</b><div class="small muted">Download every job, template edit and setting as a file, or load one back in.</div>' +
           '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="export">Download backup</button><button class="btn" data-action="import">Load backup</button></div></div>' : '') +
-        '<div style="text-align:center;margin-top:20px"><img src="img/logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC v1</p></div>';
+        '<div style="text-align:center;margin-top:20px"><img src="logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC v1</p></div>';
     }
   };
   // Local mode: the owner sets the logins kept on this device
