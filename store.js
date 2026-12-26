@@ -15,6 +15,27 @@
   var fb = null;              // { app, auth, db, storage, m: modules }
   var objectUrls = {};
   var uploading = false;
+  var sessionVersion = 0;
+
+  function remoteUser() { return api.user && api.user.uid ? api.user.uid : null; }
+  function ownerOnly() {
+    return api.mode === 'local' || (api.user && api.user.role === 'owner');
+  }
+  function canUseRemoteJob(id) {
+    var job = api.job(id);
+    return !!(remoteUser() && job && (api.user.role === 'owner' ||
+      (Array.isArray(job.assignedUids) && job.assignedUids.indexOf(remoteUser()) !== -1)));
+  }
+  function clearSessionData() {
+    sessionVersion++;
+    Object.keys(objectUrls).forEach(function (key) { URL.revokeObjectURL(objectUrls[key].url); });
+    objectUrls = {};
+    cache = { jobs: [], templates: [], settings: Object.assign({}, DEFAULT_SETTINGS) };
+    api.user = null;
+    api.pending = 0;
+    api.legacyPending = 0;
+  }
+  function denied() { return Promise.reject(new Error('You do not have permission for this action.')); }
 
   var DEFAULT_SETTINGS = {
     companyName: 'Inside Out Home Solutions',
@@ -153,11 +174,11 @@
           var first = true;
           m.auth.onAuthStateChanged(fb.auth, function (u) {
             remote.stopListening();
-            if (u) {
-              var owners = (conf.ownerEmails || []).map(function (e) { return e.toLowerCase(); });
-              api.user = { email: u.email, uid: u.uid, role: owners.indexOf((u.email || '').toLowerCase()) !== -1 ? 'owner' : 'field' };
-              remote.listen();
-            } else { api.user = null; cache.jobs = []; cache.templates = []; }
+            if (remote._membershipUnsub) { remote._membershipUnsub(); remote._membershipUnsub = null; }
+            clearSessionData();
+            // Do not trust a locally cached email configuration or membership.
+            // An active staff document must be confirmed by the server.
+            if (u) remote.watchMembership(u);
             emit();
             if (first) { first = false; resolve(); }
           });
@@ -165,37 +186,137 @@
       });
     },
     _unsub: [],
+    _membershipUnsub: null,
+    _authVersion: 0,
     stopListening: function () { remote._unsub.forEach(function (f) { f(); }); remote._unsub = []; },
+    watchMembership: function (u) {
+      var m = fb.m.fs, version = ++remote._authVersion;
+      function current() {
+        return version === remote._authVersion && fb.auth.currentUser && fb.auth.currentUser.uid === u.uid;
+      }
+      function rejectMembership(err) {
+        if (!current()) return;
+        remote.stopListening();
+        clearSessionData();
+        api.accessError = err || 'Your account is not an active IOHS staff member.';
+        emit();
+        // Keep authenticated but unauthorized sessions out of the app.
+        remote.signOut().catch(function (e) { console.warn('sign out failed', e); });
+      }
+      remote._membershipUnsub = m.onSnapshot(m.doc(fb.db, 'staff', u.uid), { includeMetadataChanges: true }, function (snap) {
+        if (!current() || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+        var staff = snap.exists() ? snap.data() : null;
+        if (!staff || staff.active !== true || ['owner', 'field'].indexOf(staff.role) === -1) {
+          rejectMembership('Your account is not an active IOHS staff member.');
+          return;
+        }
+        if (api.user && api.user.uid === u.uid && api.user.role === staff.role) return;
+        remote.stopListening();
+        clearSessionData();
+        api.accessError = null;
+        api.user = { email: u.email, uid: u.uid, role: staff.role };
+        remote.listen();
+        api.countPending();
+        emit();
+      }, function (err) { rejectMembership(err.message || 'Unable to verify staff access.'); });
+    },
     listen: function () {
-      var m = fb.m.fs, db = fb.db;
-      remote._unsub.push(m.onSnapshot(m.collection(db, 'jobs'), function (snap) {
-        cache.jobs = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); })
+      var m = fb.m.fs, db = fb.db, version = sessionVersion, user = api.user;
+      if (!user) return;
+      var jobs = m.collection(db, 'jobs');
+      if (user.role === 'field') jobs = m.query(jobs, m.where('assignedUids', 'array-contains', user.uid));
+      // Wait for a server snapshot before showing any cached data in a new
+      // session. Subsequent snapshots can support the current session offline.
+      function subscribe(target, apply, label) {
+        var verified = false;
+        remote._unsub.push(m.onSnapshot(target, { includeMetadataChanges: true }, function (snap) {
+          if (version !== sessionVersion || !api.user || api.user.uid !== user.uid) return;
+          if (!verified && snap.metadata.fromCache) return;
+          verified = true;
+          apply(snap);
+          emit();
+          if (label === 'jobs') api.flushUploads();
+        }, function (err) {
+          if (version !== sessionVersion) return;
+          console.warn(label + ' listener', err);
+          // Avoid leaving previously visible data on screen after loss of access.
+          remote.stopListening();
+          clearSessionData();
+          api.accessError = err.message || 'Access to IOHS data could not be verified.';
+          emit();
+          remote.signOut().catch(function (e) { console.warn('sign out failed', e); });
+        }));
+      }
+      subscribe(jobs, function (snap) {
+        cache.jobs = snap.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); })
+          .filter(function (j) { return user.role === 'owner' ||
+            (Array.isArray(j.assignedUids) && j.assignedUids.indexOf(user.uid) !== -1); })
           .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-        emit(); api.flushUploads();
-      }, function (e) { console.warn('jobs listener', e); }));
-      remote._unsub.push(m.onSnapshot(m.collection(db, 'templates'), function (snap) {
-        cache.templates = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
-        emit();
-      }, function (e) { console.warn('templates listener', e); }));
-      remote._unsub.push(m.onSnapshot(m.doc(db, 'config', 'settings'), function (d) {
+        Object.keys(objectUrls).forEach(function (key) {
+          if (!canUseRemoteJob(objectUrls[key].jobId)) {
+            URL.revokeObjectURL(objectUrls[key].url); delete objectUrls[key];
+          }
+        });
+      }, 'jobs');
+      subscribe(m.collection(db, 'templates'), function (snap) {
+        cache.templates = snap.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); });
+      }, 'templates');
+      subscribe(m.doc(db, 'config', 'settings'), function (d) {
         cache.settings = Object.assign({}, DEFAULT_SETTINGS, d.exists() ? d.data() : {});
-        emit();
-      }, function (e) { console.warn('settings listener', e); }));
+      }, 'settings');
     },
-    signIn: function (email, pass) { return fb.m.auth.signInWithEmailAndPassword(fb.auth, email, pass); },
-    signOut: function () { return fb.m.auth.signOut(fb.auth); },
+    signIn: function (email, pass) {
+      api.accessError = null;
+      return fb.m.auth.signInWithEmailAndPassword(fb.auth, email, pass).then(function (cred) {
+        var u = cred.user, m = fb.m.fs;
+        return m.getDocFromServer(m.doc(fb.db, 'staff', u.uid)).then(function (snap) {
+          var staff = snap.exists() ? snap.data() : null;
+          if (!staff || staff.active !== true || ['owner', 'field'].indexOf(staff.role) === -1) {
+            throw new Error('Your account is not an active IOHS staff member.');
+          }
+          return cred;
+        }).catch(function (err) {
+          if (fb.auth.currentUser && fb.auth.currentUser.uid === u.uid) {
+            remote.stopListening();
+            clearSessionData();
+            api.accessError = err.message;
+            emit();
+            return remote.signOut().then(function () { throw err; }, function () { throw err; });
+          }
+          throw err;
+        });
+      });
+    },
+    signOut: function () {
+      remote._authVersion++;
+      remote.stopListening();
+      if (remote._membershipUnsub) { remote._membershipUnsub(); remote._membershipUnsub = null; }
+      clearSessionData();
+      emit();
+      return fb.m.auth.signOut(fb.auth);
+    },
     resetPassword: function (email) { return fb.m.auth.sendPasswordResetEmail(fb.auth, email); },
-    putJob: function (job) { var d = clone(job); delete d.id; return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'jobs', job.id), d); },
-    deleteJob: function (id) { return fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'jobs', id)); },
-    setStepState: function (jobId, stepId, st) {
-      var patch = {}; patch['state.' + stepId] = clone(st); patch.updatedAt = now();
-      var job = api.job(jobId);
-      if (job) { job.state = job.state || {}; job.state[stepId] = st; emit(); } // show it at once
-      return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', jobId), patch);
+    putJob: function (job) {
+      if (!ownerOnly()) return denied();
+      var d = clone(job); delete d.id;
+      if (!Array.isArray(d.assignedUids)) d.assignedUids = [];
+      return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'jobs', job.id), d);
     },
-    putTemplate: function (t) { var d = clone(t); delete d.id; return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'templates', t.id), d); },
-    deleteTemplate: function (id) { return fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'templates', id)); },
-    putSettings: function (s) { return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'config', 'settings'), s, { merge: true }); },
+    patchJob: function (id, fields) {
+      if (!ownerOnly() || !canUseRemoteJob(id)) return denied();
+      var d = clone(fields); delete d.id;
+      return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', id), d);
+    },
+    deleteJob: function (id) { return ownerOnly() ? fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'jobs', id)) : denied(); },
+    setStepState: function (jobId, stepId, st) {
+      if (!canUseRemoteJob(jobId)) return denied();
+      // Use an explicit FieldPath rather than interpreting the step ID as a dotted path.
+      return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', jobId),
+        new fb.m.fs.FieldPath('state', stepId), clone(st), 'updatedAt', now());
+    },
+    putTemplate: function (t) { if (!ownerOnly()) return denied(); var d = clone(t); delete d.id; return fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'templates', t.id), d); },
+    deleteTemplate: function (id) { return ownerOnly() ? fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'templates', id)) : denied(); },
+    putSettings: function (s) { return ownerOnly() ? fb.m.fs.setDoc(fb.m.fs.doc(fb.db, 'config', 'settings'), s, { merge: true }) : denied(); },
     upload: function (key, rec) {
       var ext = rec.type === 'video' ? (rec.blob.type.indexOf('quicktime') !== -1 ? 'mov' : 'mp4') : 'jpg';
       var path = 'jobs/' + rec.jobId + '/' + rec.stepId + '/' + key + '.' + ext;
@@ -212,6 +333,8 @@
     mode: 'local',
     user: null,
     pending: 0,
+    legacyPending: 0,
+    accessError: null,
     init: function () {
       var conf = root.IO_CONFIG || {};
       var hasFb = conf.firebase && conf.firebase.apiKey && conf.firebase.projectId;
@@ -227,7 +350,7 @@
     // Local mode only: logins stored on this device
     needsSetup: function () { return api.mode === 'local' && !local.logins().some(function (u) { return u.role === 'owner'; }); },
     logins: function () { return api.mode === 'local' ? local.logins() : []; },
-    setLogin: function (role, email, pass) { return local.setLogin(role, email, pass); },
+    setLogin: function (role, email, pass) { return api.mode === 'local' ? local.setLogin(role, email, pass) : denied(); },
     resetPassword: function (email) { return api.mode === 'firebase' ? remote.resetPassword(email) : Promise.reject(new Error('Ask the owner to reset it in Settings')); },
     jobs: function () { return cache.jobs; },
     job: function (id) { return cache.jobs.filter(function (j) { return j.id === id; })[0] || null; },
@@ -236,12 +359,40 @@
     newId: uid,
     createJob: function (job) {
       job = Object.assign({ id: uid('j'), status: 'active', state: {}, createdAt: now() }, job, { updatedAt: now() });
+      if (api.mode === 'firebase' && !Array.isArray(job.assignedUids)) job.assignedUids = [];
       return impl.putJob(job).then(function () { return job; });
     },
     updateJob: function (id, fields) {
       var job = api.job(id); if (!job) return Promise.reject(new Error('Job not found'));
+      if (api.mode === 'firebase') return remote.patchJob(id, Object.assign({}, fields, { updatedAt: now() }));
       var next = Object.assign({}, job, fields, { updatedAt: now() });
       return impl.putJob(next);
+    },
+    staffMembers: function () {
+      if (api.mode !== 'firebase' || !ownerOnly()) return denied();
+      var version = sessionVersion;
+      return fb.m.fs.getDocsFromServer(fb.m.fs.collection(fb.db, 'staff')).then(function (snap) {
+        if (version !== sessionVersion || !ownerOnly()) throw new Error('Staff session changed.');
+        return snap.docs.map(function (d) {
+          var data = d.data();
+          return { uid: d.id, role: data.role, active: data.active === true,
+            name: typeof data.name === 'string' ? data.name : d.id };
+        }).filter(function (m) { return m.active && m.role === 'field'; });
+      });
+    },
+    assignJob: function (id, uids) {
+      if (api.mode !== 'firebase' || !ownerOnly() || !canUseRemoteJob(id)) return denied();
+      if (!Array.isArray(uids) || uids.some(function (u) { return typeof u !== 'string' || !u; })) {
+        return Promise.reject(new Error('Invalid staff assignment.'));
+      }
+      var unique = Array.from(new Set(uids)), version = sessionVersion;
+      return api.staffMembers().then(function (staff) {
+        if (version !== sessionVersion || !ownerOnly() || !canUseRemoteJob(id)) throw new Error('Staff session changed.');
+        if (unique.some(function (u) { return !staff.some(function (member) { return member.uid === u; }); })) {
+          throw new Error('Only active field staff can be assigned.');
+        }
+        return remote.patchJob(id, { assignedUids: unique, updatedAt: now() });
+      });
     },
     deleteJob: function (id) { return impl.deleteJob(id); },
     setStepState: function (jobId, stepId, st) { return impl.setStepState(jobId, stepId, st); },
@@ -251,24 +402,42 @@
 
     // Save a photo or video on the device and queue the upload. Returns the localKey.
     addMedia: function (jobId, stepId, blob, type) {
+      if (api.mode === 'firebase' && !canUseRemoteJob(jobId)) return denied();
       var key = uid('m');
-      return mediaPut(key, { blob: blob, jobId: jobId, stepId: stepId, type: type, uploaded: api.mode === 'local', at: now() })
+      return mediaPut(key, { blob: blob, jobId: jobId, stepId: stepId, type: type, ownerUid: remoteUser(), uploaded: api.mode === 'local', at: now() })
         .then(function () { api.countPending(); setTimeout(api.flushUploads, 50); return key; });
     },
     mediaUrl: function (proof) {
-      if (!proof) return Promise.resolve(null);
-      if (proof.url) return Promise.resolve(proof.url);
+      if (!proof || (api.mode === 'firebase' && !remoteUser())) return Promise.resolve(null);
+      if (proof.url) {
+        if (api.mode === 'firebase' && proof.path) {
+          var parts = proof.path.split('/');
+          if (parts.length !== 4 || parts[0] !== 'jobs' || !canUseRemoteJob(parts[1])) return Promise.resolve(null);
+        }
+        return Promise.resolve(proof.url);
+      }
       if (!proof.localKey) return Promise.resolve(null);
-      if (objectUrls[proof.localKey]) return Promise.resolve(objectUrls[proof.localKey]);
+      var existing = objectUrls[proof.localKey];
+      if (existing && (api.mode === 'local' || canUseRemoteJob(existing.jobId))) return Promise.resolve(existing.url);
+      var version = sessionVersion;
       return mediaGet(proof.localKey).then(function (rec) {
-        if (!rec) return null;
-        objectUrls[proof.localKey] = URL.createObjectURL(rec.blob);
-        return objectUrls[proof.localKey];
+        if (!rec || version !== sessionVersion || (api.mode === 'firebase' &&
+          (rec.ownerUid !== remoteUser() || !canUseRemoteJob(rec.jobId)))) return null;
+        var url = URL.createObjectURL(rec.blob);
+        objectUrls[proof.localKey] = { url: url, jobId: rec.jobId };
+        return url;
       }).catch(function () { return null; });
     },
     countPending: function () {
+      var version = sessionVersion, userId = remoteUser();
       return mediaAll().then(function (all) {
-        api.pending = all.filter(function (x) { return !x.rec.uploaded; }).length;
+        if (version !== sessionVersion) return;
+        api.pending = all.filter(function (x) { return !x.rec.uploaded &&
+          (api.mode === 'local' || (userId && x.rec.ownerUid === userId)); }).length;
+        // Unattributed older evidence is retained, never silently uploaded under
+        // another account. A trusted recovery process must associate it later.
+        api.legacyPending = api.mode === 'firebase' && userId ?
+          all.filter(function (x) { return !x.rec.uploaded && !x.rec.ownerUid; }).length : 0;
         emit();
       }).catch(function () {});
     },
@@ -276,29 +445,40 @@
     flushUploads: function () {
       if (api.mode !== 'firebase' || uploading || !api.user || !navigator.onLine) return;
       uploading = true;
+      var version = sessionVersion, userId = remoteUser();
+      function sameSession() { return version === sessionVersion && remoteUser() === userId; }
       mediaAll().then(function (all) {
-        var todo = all.filter(function (x) { return !x.rec.uploaded; });
+        var todo = all.filter(function (x) { return !x.rec.uploaded && x.rec.ownerUid === userId; });
         return todo.reduce(function (p, item) {
           return p.then(function () {
+            if (!sameSession() || !canUseRemoteJob(item.rec.jobId)) return;
+            var job = api.job(item.rec.jobId);
+            var step = (job.state || {})[item.rec.stepId];
+            if (!step || !(step.proofs || []).some(function (pf) { return pf.localKey === item.key; })) return;
             return remote.upload(item.key, item.rec).then(function (res) {
-              var job = api.job(item.rec.jobId);
-              if (job) {
-                var st = clone((job.state || {})[item.rec.stepId] || { proofs: [] });
-                (st.proofs || []).forEach(function (pf) { if (pf.localKey === item.key) { pf.url = res.url; pf.path = res.path; } });
-                return api.setStepState(item.rec.jobId, item.rec.stepId, st).then(function () {
-                  item.rec.uploaded = true; return mediaPut(item.key, item.rec);
-                });
-              }
-              item.rec.uploaded = true; return mediaPut(item.key, item.rec);
+              if (!sameSession() || !canUseRemoteJob(item.rec.jobId)) return;
+              var latest = api.job(item.rec.jobId);
+              var st = clone((latest.state || {})[item.rec.stepId] || { proofs: [] });
+              var matched = false;
+              (st.proofs || []).forEach(function (pf) {
+                if (pf.localKey === item.key) { pf.url = res.url; pf.path = res.path; matched = true; }
+              });
+              // Do not mark evidence uploaded unless a matching proof was linked.
+              if (!matched) return;
+              return api.setStepState(item.rec.jobId, item.rec.stepId, st).then(function () {
+                item.rec.uploaded = true; return mediaPut(item.key, item.rec);
+              });
             }).catch(function (e) { console.warn('upload failed, will retry', e); });
           });
         }, Promise.resolve());
       }).then(function () { uploading = false; api.countPending(); }, function () { uploading = false; });
     },
     exportAll: function () {
+      if (!ownerOnly()) throw new Error('Only the owner may export company data.');
       return { exportedAt: new Date().toISOString(), jobs: cache.jobs, templates: cache.templates, settings: cache.settings };
     },
     importAll: function (data) {
+      if (!ownerOnly()) return denied();
       var ps = [];
       (data.templates || []).forEach(function (t) { ps.push(impl.putTemplate(t)); });
       (data.jobs || []).forEach(function (j) { ps.push(impl.putJob(j)); });
