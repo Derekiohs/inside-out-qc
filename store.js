@@ -308,6 +308,7 @@
     },
     patchJob: function (id, fields) {
       if (!manageJobs() || !canUseRemoteJob(id)) return denied();
+      if (api.job(id).status === 'done' || fields.status === 'done' || 'qcReviews' in fields || 'qcCloseout' in fields || 'qcLastReviewId' in fields) return denied();
       var d = clone(fields); delete d.id;
       return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', id), d);
     },
@@ -320,9 +321,41 @@
         steps: fb.m.fs.arrayUnion(clone(step)), updatedAt: now()
       });
     },
+    reviewCorrection: function (id, stepId, expected, decision, reason) {
+      if (!ownerOnly()) return denied();
+      var uid = remoteUser(), m = fb.m.fs, ref = m.doc(fb.db, 'jobs', id);
+      return m.runTransaction(fb.db, function (tx) {
+        return tx.get(ref).then(function (snap) {
+          if (!snap.exists() || !ownerOnly() || remoteUser() !== uid) throw Error('Project or PM session changed.');
+          var job = Object.assign({id:id}, snap.data()), reviews = Object.assign({}, job.qcReviews || {});
+          reviews[stepId] = Object.assign(root.IOJobs.correctionReview(job, stepId, now(), true, expected, decision, reason), {uid:uid, at:m.serverTimestamp()});
+          tx.update(ref, {qcReviews:reviews, qcLastReviewId:stepId, updatedAt:now()});
+        });
+      });
+    },
+    signOffJob: function (id, expected, reopen) {
+      if (!ownerOnly()) return denied();
+      var uid = remoteUser(), m = fb.m.fs, ref = m.doc(fb.db, 'jobs', id);
+      return m.runTransaction(fb.db, function (tx) {
+        return tx.get(ref).then(function (snap) {
+          if (!snap.exists() || !ownerOnly() || remoteUser() !== uid) throw Error('Project or PM session changed.');
+          var job = Object.assign({id:id}, snap.data());
+          if (root.IOJobs.closeoutToken(job) !== expected) throw Error('Project changed. Review the latest checklist and try again.');
+          if (reopen) {
+            if (job.status !== 'done') throw Error('Project is already open.');
+            tx.update(ref, {status:'active',qcCloseout:m.deleteField(),updatedAt:now()});
+          } else {
+            if (job.status === 'done') throw Error('Project is already closed.');
+            var reasons = root.IOJobs.closeoutBlockers(job, now(), true);
+            if (reasons.length) throw Error(reasons.join(' '));
+            tx.update(ref, {status:'done',qcCloseout:{uid:uid,signedAt:m.serverTimestamp()},updatedAt:now()});
+          }
+        });
+      });
+    },
     deleteJob: function (id) { return ownerOnly() ? fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'jobs', id)) : denied(); },
     setStepState: function (jobId, stepId, st) {
-      if (!canUseRemoteJob(jobId)) return denied();
+      if (!canUseRemoteJob(jobId) || api.job(jobId).status === 'done') return denied();
       // Use an explicit FieldPath rather than interpreting the step ID as a dotted path.
       return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', jobId),
         new fb.m.fs.FieldPath('state', stepId), clone(st), 'updatedAt', now());
@@ -377,6 +410,7 @@
     newId: uid,
     createJob: function (job) {
       job = Object.assign({ id: uid('j'), status: 'active', state: {}, createdAt: now() }, job, { updatedAt: now() });
+      if (job.status === 'done' || 'qcReviews' in job || 'qcCloseout' in job || 'qcLastReviewId' in job) return denied();
       if (supervisorOnly()) {
         job.id = uid('j'); job.assignedUids = [remoteUser()]; job.createdAt = now();
       } else if (api.mode === 'firebase' && !Array.isArray(job.assignedUids)) job.assignedUids = [];
@@ -384,6 +418,7 @@
     },
     updateJob: function (id, fields) {
       var job = api.job(id); if (!job) return Promise.reject(new Error('Job not found'));
+      if (job.status === 'done' || fields.status === 'done' || 'qcReviews' in fields || 'qcCloseout' in fields || 'qcLastReviewId' in fields) return denied();
       if (supervisorOnly() && Object.prototype.hasOwnProperty.call(fields, 'assignedUids')) return denied();
       if (api.mode === 'firebase') return remote.patchJob(id, Object.assign({}, fields, { updatedAt: now() }));
       var next = Object.assign({}, job, fields, { updatedAt: now() });
@@ -446,15 +481,23 @@
         return remote.patchJob(id, { assignedUids: unique, updatedAt: now() });
       });
     },
+    reviewCorrection: function (id, stepId, expected, decision, reason) {
+      if (!api.user || api.user.role !== 'owner' || api.mode !== 'firebase') return denied();
+      return remote.reviewCorrection(id, stepId, expected, decision, reason);
+    },
+    signOffJob: function (id, expected, reopen) {
+      if (!api.user || api.user.role !== 'owner' || api.mode !== 'firebase') return denied();
+      return remote.signOffJob(id, expected, reopen);
+    },
     deleteJob: function (id) { return impl.deleteJob(id); },
-    setStepState: function (jobId, stepId, st) { return impl.setStepState(jobId, stepId, st); },
+    setStepState: function (jobId, stepId, st) { return !api.job(jobId) || api.job(jobId).status === 'done' ? denied() : impl.setStepState(jobId, stepId, st); },
     saveTemplate: function (t) { return impl.putTemplate(Object.assign({}, t, { updatedAt: now() })); },
     removeTemplateOverride: function (id) { return impl.deleteTemplate(id); },
     saveSettings: function (s) { return impl.putSettings(s); },
 
     // Save a photo or video on the device and queue the upload. Returns the localKey.
     addMedia: function (jobId, stepId, blob, type) {
-      if (api.mode === 'firebase' && !canUseRemoteJob(jobId)) return denied();
+      if (!api.job(jobId) || api.job(jobId).status === 'done' || (api.mode === 'firebase' && !canUseRemoteJob(jobId))) return denied();
       var key = uid('m');
       return mediaPut(key, { blob: blob, jobId: jobId, stepId: stepId, type: type, ownerUid: remoteUser(), uploaded: api.mode === 'local', at: now() })
         .then(function () { api.countPending(); setTimeout(api.flushUploads, 50); return key; });
@@ -543,6 +586,12 @@
     },
     importAll: function (data) {
       if (!ownerOnly()) return denied();
+      // A generic backup must never overwrite a PM review or re-create signed jobs.
+      if ((data.jobs || []).some(function(j) {
+        var current = api.job(j.id);
+        function protectedJob(x) { return x && (x.status === 'done' || 'qcReviews' in x || 'qcCloseout' in x || 'qcLastReviewId' in x); }
+        return protectedJob(j) || protectedJob(current);
+      })) return Promise.reject(Error('This backup contains reviewed or closed projects. A controlled restore is required to preserve QC sign-off history.'));
       var ps = [];
       (data.templates || []).forEach(function (t) { ps.push(impl.putTemplate(t)); });
       (data.jobs || []).forEach(function (j) { ps.push(impl.putJob(j)); });
