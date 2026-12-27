@@ -15,15 +15,45 @@
   }
   IO.contactButtons = contactButtons;
 
+  IO.views.overview = {
+    title: 'Project overview', nav: 'overview',
+    render: function () {
+      if (IO.role() !== 'owner') return '<div class="empty">Project manager access required.</div>';
+      var html = '<div class="workflow-header"><h2>Project overview</h2><div class="btn-row"><button class="btn primary" data-action="new-job">+ New project</button><button class="btn" data-action="nav" data-view="feed">Activity feed</button></div></div>';
+      if (IOStore.mode === 'firebase' && !IOStore.jobsReady) return html + '<div class="empty">Loading projects…</div>';
+      var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase');
+      html += '<div class="workflow-metrics"><button class="card" data-action="nav" data-view="jobs"><strong>' + plan.active + '</strong><span>Active projects</span></button>' +
+        '<div class="card"><strong>' + plan.attention.length + '</strong><span>Need attention</span></div>' +
+        '<div class="card"><strong>' + plan.ready.length + '</strong><span>QC checklists complete</span></div></div>';
+      function project(r) {
+        var j = r.job;
+        return '<div class="card workflow-project"><div class="spread"><b>' + esc(j.name) + '</b><button class="btn sm" data-action="open-job" data-job="' + esc(j.id) + '">Open project</button></div>' +
+          (r.reasons.length ? '<div class="workflow-reasons">' + r.reasons.map(function (reason) { return '<span class="pill warn">' + esc(reason) + '</span>'; }).join('') + '</div>' : '') +
+          (r.future ? '<div class="tiny">Starts ' + esc(j.startDate) + '</div>' : '') +
+          (j.dueDate ? '<div class="tiny">Target finish: ' + esc(j.dueDate) + '</div>' : '') + IO.progressHtml(j) +
+          (r.ready ? '<div class="small"><span class="pill done">QC checklist complete</span></div>' : r.next ? '<div class="small"><b>Next QC step:</b> ' + esc(r.next.text) + '</div>' : r.waiting.length ? '<div class="small muted">Waiting for timed proof</div>' : '') + '</div>';
+      }
+      function section(label, rows, empty) {
+        return '<h3>' + label + '</h3>' + (rows.length ? '<div class="workflow-projects">' + rows.map(project).join('') + '</div>' : '<div class="card small muted">' + empty + '</div>');
+      }
+      html += section('Needs attention', plan.attention, 'No projects flagged for attention.') +
+        section('QC checklist complete', plan.ready.filter(function (r) { return !r.attention; }), 'No completed checklists without outstanding flags.') +
+        section('In progress', plan.current.filter(function (r) { return !r.attention && !r.ready; }), 'No other current projects.') +
+        section('Upcoming', plan.upcoming.filter(function (r) { return !r.attention; }), 'No other upcoming projects.') +
+        '<div class="btn-row workflow-links"><button class="btn" data-action="nav" data-view="team">Team & assignments</button><button class="btn" data-action="nav" data-view="flags">QC flags</button><button class="btn" data-action="nav" data-view="calendar">Calendar</button></div>';
+      return html;
+    }
+  };
+
   // ── Feed ──────────────────────────────────────────────────────────────────
   IO.views.feed = {
-    title: 'Job feed', nav: 'feed',
+    title: 'Activity feed', nav: 'overview',
     render: function (p) {
       var range = p.range || 'today', jobFilter = p.job || '';
       var now = Date.now();
       var since = range === 'today' ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : range === 'week' ? now - 7 * 864e5 : 0;
       var jobs = IOStore.jobs();
-      var html = '<div class="seg">' + ['today', 'week', 'all'].map(function (r) {
+      var html = '<button class="btn sm" data-action="nav" data-view="overview" style="margin-bottom:12px">Project overview</button><div class="seg">' + ['today', 'week', 'all'].map(function (r) {
         return '<button class="' + (r === range ? 'active' : '') + '" data-action="feed-range" data-range="' + r + '">' + { today: 'Today', week: '7 days', all: 'All' }[r] + '</button>';
       }).join('') + '</div>';
 
@@ -128,7 +158,7 @@
         field('phone', 'Homeowner phone', j.phone, 'tel') +
         field('address', 'Address', j.address) +
         '<div class="row" style="gap:10px"><div style="flex:1">' + field('start', 'Start date', j.startDate || p.start || IO.today(), 'date') + '</div>' +
-        '<div style="flex:1">' + field('due', 'Target finish', j.dueDate || p.start || '', 'date') + '</div></div>' +
+        '<div style="flex:1">' + field('due', 'Target finish', j.dueDate || '', 'date') + '</div></div>' +
         '<label class="f" for="jf-notes">Notes for the crew</label><textarea class="input" id="jf-notes" placeholder="Gate code, dog, where to park, selections…">' + esc(j.notes || '') + '</textarea>' +
         (p.id ? '<label class="f" for="jf-status">Status</label><select class="input" id="jf-status">' + ['active', 'paused', 'done'].map(function (s) {
           return '<option value="' + s + '"' + (j.status === s ? ' selected' : '') + '>' + { active: 'Active', paused: 'Paused', done: 'Finished' }[s] + '</option>';
@@ -157,20 +187,25 @@
     function v(k) { var e = document.getElementById('jf-' + k); return e ? e.value.trim() : ''; }
     var data = { name: v('name'), client: v('client'), phone: v('phone'), address: v('address'), startDate: v('start'), dueDate: v('due'), notes: v('notes') };
     if (!data.name) { IO.toast('Give the job a name', true); return; }
+    if (data.startDate && data.dueDate && data.dueDate < data.startDate) { IO.toast('Target finish must be on or after start date', true); return; }
+    if (el.disabled) return;
+    function busy(label) { el.disabled = true; el.textContent = label; el.setAttribute('aria-busy', 'true'); }
+    function failed(error) { el.disabled = false; el.textContent = id ? 'Save changes' : 'Create job'; el.removeAttribute('aria-busy'); IO.fail(error); }
     if (id) {
       data.status = v('status') || 'active';
-      IOStore.updateJob(id, data).then(function () { IO.toast('Saved'); IO.back(); }, IO.fail);
-      return;
+      busy('Saving…');
+      return IOStore.updateJob(id, data).then(function () { IO.toast('Saved'); IO.back(); }, failed);
     }
     var ids = IO.pickedTemplates(document.getElementById('view'));
     if (!ids.length) { IO.toast('Pick at least one template', true); return; }
     data.templateIds = ids;
     data.steps = IOTemplates.buildJobSteps(ids, IO.templates());
     data.createdBy = IO.me();
-    IOStore.createJob(data).then(function (job) {
+    busy('Creating…');
+    return IOStore.createJob(data).then(function (job) {
       IO.toast('Job created: ' + data.steps.length + ' steps');
       IO.go('job', { id: job.id }, { replace: true });
-    }, IO.fail);
+    }, failed);
   };
 
   // Project assignment: supervisors may manage only active field employees on their own jobs.
@@ -281,3 +316,4 @@
     input.click();
   };
 })(window);
+
