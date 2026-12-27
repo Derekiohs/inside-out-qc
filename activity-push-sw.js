@@ -1,24 +1,46 @@
 // Independent FCM worker (scope ./activity-push/). Never caches project data.
 self.addEventListener('install',function(event){event.waitUntil(self.skipWaiting());});
+async function updateBadge(action,payload){
+  try{var s=await self.IOBadge.update(action,payload);await self.IOBadge.badge(self.IOBadge.count(s));}
+  catch(e){
+    // On devices where background IndexedDB is unavailable, use OS notifications.
+    var current=await self.IOBadge.notifications(self.registration);
+    await self.IOBadge.badge(action==='read'||action==='reset'?0:new Set(current.map(x=>x.eventId)).size);
+  }
+}
+async function inform(type,event){
+  var clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  clients.forEach(function(c){c.postMessage({type:type,event:event});});
+}
+self.addEventListener('message',function(event){
+  if(!['iohs-mark-read','iohs-reset-inbox'].includes(event.data?.type))return;
+  event.waitUntil((async function(){
+    try{for(var n of await self.registration.getNotifications())if(n.data?.activity===true)n.close();}catch(e){}
+    await updateBadge(event.data.type==='iohs-mark-read'?'read':'reset');
+  })());
+});
 self.addEventListener('notificationclick',function(event){
   if(!event.notification.data?.activity)return;
+  var item=self.IOBadge.notificationEvent(event.notification);
   event.notification.close();var home=new URL('../',self.registration.scope).href;
-  event.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(function(clients){
-    var client=clients.find(function(c){return c.url.startsWith(home);});if(client){client.postMessage({type:'iohs-open-alerts'});return client.focus();}return self.clients.openWindow(home+'?alerts=1');
-  }));
+  event.waitUntil((async function(){
+    if(item)await updateBadge('add',item);
+    var clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    var client=clients.find(function(c){return c.url.startsWith(home);});
+    if(client){client.postMessage({type:'iohs-open-alerts',event:item});return client.focus();}
+    return self.clients.openWindow(home+'?alerts=1');
+  })());
 });
 // Public app configuration and official Firebase Messaging worker SDK.
-importScripts('./activity-badge.js','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+importScripts('./activity-badge.js?v=2','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 firebase.initializeApp(self.IO_CONFIG.firebase);
-firebase.messaging().onBackgroundMessage(function(payload){
+firebase.messaging().onBackgroundMessage(async function(payload){
   var d=payload.data;if(!d||d.activity!=='1')return;
-  return Promise.all([self.IOBadge.update('add',d).then(async function(s){
-    await self.IOBadge.badge(self.IOBadge.count(s));
-    var clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
-    clients.forEach(function(c){c.postMessage({type:'iohs-alert-updated'});});
-  }).catch(function(){}),self.registration.showNotification(String(d.title||'IOHS activity').slice(0,100),{
+  var item={eventId:String(d.eventId||''),title:String(d.title||'IOHS activity'),at:Date.now()};
+  // Keep banner delivery independent of local inbox and badge compatibility.
+  await self.registration.showNotification(item.title.slice(0,100),{
     body:d.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':d.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('../icon-192.png',self.registration.scope).href,
-    tag:'io-activity-'+String(d.eventId||'alert').slice(0,120),data:{activity:true}
-  })]);
+    tag:'io-activity-'+String(d.eventId||'alert').slice(0,120),data:{activity:true,eventId:item.eventId,at:item.at}
+  });
+  await Promise.all([updateBadge('add',item).catch(function(){}),inform('iohs-alert-updated',item).catch(function(){})]);
 });
-
