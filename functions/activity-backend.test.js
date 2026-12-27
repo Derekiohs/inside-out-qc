@@ -107,3 +107,28 @@ test('owner test photo is synthetic, rate limited and delivered through normal p
  assert.equal(h.calls[1][0],'push');assert.equal(h.calls[1][1].data.title,'TEST: Photo uploaded');
  await assert.rejects(h.api.activityTestPhoto(h.req('o')),e=>e.code==='resource-exhausted');
 });
+
+test('private notification action enforces designated owner and claims once',async()=>{
+ const h=mock();h.docs.set('staff/o',{active:true,role:'owner'});h.docs.set('staff/s',{active:true,role:'supervisor'});h.docs.set('staff/x',{active:true,role:'owner'});
+ h.docs.set('activityConfig/main',{recipientUid:'o',pushEnabled:true,photoPushEnabled:true,vapidKey:'test-key'});
+ for(const [id,uid] of [['one','o'],['two','s'],['three','x']]){
+  h.docs.set('activityPushRequests/'+id,{uid,action:'config'});
+  await h.api.activityPushRequest({params:{requestId:id}});
+ }
+ assert.equal(h.docs.get('activityPushRequests/one').status,'succeeded');
+ assert.equal(h.docs.get('activityPushRequests/one').result.vapidKey,'test-key');
+ assert.equal(h.docs.get('activityPushRequests/two').errorCode,'permission-denied');
+ assert.equal(h.docs.get('activityPushRequests/three').errorCode,'failed-precondition');
+ h.docs.set('activityPushRequests/r',{uid:'o',action:'register',token:'synthetic-push-token-01234567890123456789'});
+ await h.api.activityPushRequest({params:{requestId:'r'}});
+ assert.equal(h.docs.get('activityPushRequests/r').status,'succeeded');
+ assert.equal(h.docs.get('activityPushRequests/r').token,null);
+ h.docs.set('activityPushRequests/t',{uid:'o',action:'test'});
+ await h.api.activityPushRequest({params:{requestId:'t'}});
+ await h.api.activityPushRequest({params:{requestId:'t'}});
+ assert.equal(h.docs.get('activityPushRequests/t').status,'succeeded');
+ assert.equal(h.calls.filter(x=>x[0]==='photo').length,1);
+ h.docs.set('activityPushRequests/bad',{uid:'o',action:'constructor'});
+ await h.api.activityPushRequest({params:{requestId:'bad'}});
+ assert.equal(h.docs.get('activityPushRequests/bad').errorCode,'invalid-argument');
+});
