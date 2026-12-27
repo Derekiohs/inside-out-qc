@@ -1,0 +1,64 @@
+// Run only against a local Firestore emulator: see commands in the PR.
+'use strict';
+const {test}=require('node:test'),fs=require('node:fs');
+const {initializeTestEnvironment,assertFails,assertSucceeds}=require('@firebase/rules-unit-testing');
+const {doc,getDoc,getDocs,collection,query,where,setDoc,updateDoc,deleteDoc,serverTimestamp,deleteField}=require('firebase/firestore');
+test('actual Firestore rules enforce PM-only review, protected completed jobs and existing assignment access',async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-iohs-qc',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
+ try {
+  const photo={type:'photo',path:'jobs/j/p/correction.jpg',url:'https://example.invalid/correction'};
+  const step={id:'p',custom:true,phase:'Punch list',proof:'photo',text:'Fix paint',punch:{location:'Hall',responsible:'Painter',dueDate:'2026-12-27',priority:'normal'}};
+  const initial={name:'Test project',status:'active',steps:[step],state:{p:{done:true,proofs:[photo]}},assignedUids:['supervisor','field'],createdAt:1,updatedAt:1};
+  await env.withSecurityRulesDisabled(async c=>{
+    const d=c.firestore();
+    for(const [uid,role] of [['pm','owner'],['supervisor','supervisor'],['field','field'],['other','field']]) await setDoc(doc(d,'staff',uid),{active:true,role});
+    await setDoc(doc(d,'jobs','j'),initial);
+    await setDoc(doc(d,'jobs','legacy'),{...initial,status:'done'});
+  });
+  const db=uid=>env.authenticatedContext(uid).firestore(), ref=uid=>doc(db(uid),'jobs','j');
+  const decision={decision:'approved',token:'expected evidence snapshot',photoPath:photo.path,reason:'',uid:'pm',at:serverTimestamp()};
+  const fields={qcReviews:{p:decision},qcLastReviewId:'p',updatedAt:2};
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),'jobs','j')));
+  await assertFails(getDoc(ref('other')));
+  await assertSucceeds(getDoc(ref('supervisor')));
+  await assertSucceeds(getDoc(ref('field')));
+  await assertSucceeds(getDoc(ref('pm')));
+  await assertSucceeds(getDocs(query(collection(db('field'),'jobs'),where('assignedUids','array-contains','field'))));
+  await assertFails(getDocs(collection(db('field'),'jobs')));
+  await assertSucceeds(getDocs(collection(db('pm'),'jobs')));
+  await assertFails(updateDoc(doc(db('field'),'staff','field'),{role:'owner'}));
+  await assertFails(setDoc(doc(db('supervisor'),'jobs','fake'),{...initial,qcReviews:{p:decision}}));
+  await assertFails(setDoc(doc(db('pm'),'jobs','fake'),{...initial,status:'done'}));
+  await assertSucceeds(setDoc(doc(db('supervisor'),'jobs','new'),initial));
+  await assertSucceeds(updateDoc(ref('field'),{'state.p.note':'completed',updatedAt:2}));
+  await assertSucceeds(updateDoc(ref('supervisor'),{steps:[step,{id:'q',proof:'check'}],updatedAt:2}));
+  await assertFails(updateDoc(ref('supervisor'),{steps:[],updatedAt:2}));
+  await assertFails(updateDoc(ref('supervisor'),{status:'done',updatedAt:2}));
+  await assertFails(updateDoc(ref('field'),fields));
+  await assertFails(updateDoc(ref('supervisor'),fields));
+  await assertFails(updateDoc(ref('pm'),{...fields,qcReviews:{p:{...decision,uid:'field'}}}));
+  await assertFails(updateDoc(ref('pm'),{...fields,qcReviews:{p:{...decision,photoPath:'jobs/other/p/file.jpg'}}}));
+  await assertFails(updateDoc(ref('pm'),{...fields,qcReviews:{p:{...decision,decision:'returned'}}}));
+  await assertSucceeds(updateDoc(ref('pm'),{...fields,qcReviews:{p:{...decision,decision:'returned',reason:'Paint uneven'}}}));
+  await assertFails(updateDoc(ref('pm'),fields));
+  const nextPhoto={...photo,path:'jobs/j/p/new.jpg'};
+  await assertSucceeds(updateDoc(ref('field'),{'state.p.proofs':[photo,nextPhoto],updatedAt:3}));
+  await assertSucceeds(updateDoc(ref('pm'),{...fields,qcReviews:{p:{...decision,photoPath:nextPhoto.path}}}));
+  await assertFails(updateDoc(ref('supervisor'),{qcReviews:deleteField(),updatedAt:3}));
+  await assertFails(updateDoc(ref('pm'),{status:'done',updatedAt:3}));
+  const closing={status:'done',qcCloseout:{uid:'pm',signedAt:serverTimestamp()},updatedAt:3};
+  await assertFails(updateDoc(ref('supervisor'),closing));
+  await assertFails(updateDoc(ref('pm'),{...closing,steps:[]}));
+  await assertFails(updateDoc(ref('pm'),{...closing,qcCloseout:{uid:'other',signedAt:serverTimestamp()}}));
+  await assertSucceeds(updateDoc(ref('pm'),{steps:[step],updatedAt:3}));
+  await assertSucceeds(updateDoc(ref('pm'),closing));
+  await assertFails(updateDoc(ref('field'),{'state.p.done':false,updatedAt:4}));
+  await assertFails(updateDoc(ref('pm'),{name:'Changed after signoff',updatedAt:4}));
+  await assertFails(deleteDoc(ref('pm')));
+  await assertFails(updateDoc(ref('supervisor'),{status:'active',qcCloseout:deleteField(),updatedAt:4}));
+  await assertSucceeds(updateDoc(ref('pm'),{status:'active',qcCloseout:deleteField(),updatedAt:4}));
+  await assertSucceeds(updateDoc(ref('field'),{'state.p.done':false,updatedAt:5}));
+  const legacy=doc(db('pm'),'jobs','legacy');await assertSucceeds(getDoc(legacy));
+  await assertSucceeds(updateDoc(legacy,{status:'active',qcCloseout:deleteField(),updatedAt:5}));
+ } finally {await env.cleanup();}
+});
