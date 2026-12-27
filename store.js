@@ -311,6 +311,15 @@
       var d = clone(fields); delete d.id;
       return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', id), d);
     },
+    appendPunchStep: function (id, step) {
+      if (!manageJobs() || !canUseRemoteJob(id)) return denied();
+      var job = api.job(id);
+      if (!job || job.status === 'done') return Promise.reject(Error('Reopen the project before adding a correction.'));
+      // Atomic append avoids overwriting another manager's new checklist item.
+      return fb.m.fs.updateDoc(fb.m.fs.doc(fb.db, 'jobs', id), {
+        steps: fb.m.fs.arrayUnion(clone(step)), updatedAt: now()
+      });
+    },
     deleteJob: function (id) { return ownerOnly() ? fb.m.fs.deleteDoc(fb.m.fs.doc(fb.db, 'jobs', id)) : denied(); },
     setStepState: function (jobId, stepId, st) {
       if (!canUseRemoteJob(jobId)) return denied();
@@ -379,6 +388,13 @@
       if (api.mode === 'firebase') return remote.patchJob(id, Object.assign({}, fields, { updatedAt: now() }));
       var next = Object.assign({}, job, fields, { updatedAt: now() });
       return impl.putJob(next);
+    },
+    appendPunchStep: function (id, step) {
+      var job = api.job(id);
+      if (!manageJobs() || !job) return denied();
+      if (job.status === 'done') return Promise.reject(Error('Reopen the project before adding a correction.'));
+      if (api.mode === 'firebase') return remote.appendPunchStep(id, step);
+      return api.updateJob(id, { steps: (job.steps || []).concat([step]) });
     },
     // Directory is owner-only; unlike the assignment picker, includes inactive employees.
     teamDirectory: function () {
@@ -538,3 +554,4 @@
   setInterval(function () { api.flushUploads(); }, 60 * 1000);
   root.IOStore = api;
 })(window);
+

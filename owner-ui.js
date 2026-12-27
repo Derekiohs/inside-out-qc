@@ -22,7 +22,7 @@
       var html = '<div class="workflow-header"><h2>Project overview</h2><div class="btn-row"><button class="btn primary" data-action="new-job">+ New project</button><button class="btn" data-action="nav" data-view="feed">Activity feed</button></div></div>';
       html += root.IOPush?.notificationsHtml?.() || '';
       if (IOStore.mode === 'firebase' && !IOStore.jobsReady) return html + '<div class="empty">Loading projects…</div>';
-      var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase');
+      var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase', IOStore.mode === 'firebase');
       html += '<div class="workflow-metrics"><button class="card" data-action="nav" data-view="jobs"><strong>' + plan.active + '</strong><span>Active projects</span></button>' +
         '<div class="card"><strong>' + plan.attention.length + '</strong><span>Need attention</span></div>' +
         '<div class="card"><strong>' + plan.ready.length + '</strong><span>QC checklists complete</span></div></div>';
@@ -32,11 +32,17 @@
           (r.reasons.length ? '<div class="workflow-reasons">' + r.reasons.map(function (reason) { return '<span class="pill warn">' + esc(reason) + '</span>'; }).join('') + '</div>' : '') +
           (r.future ? '<div class="tiny">Starts ' + esc(j.startDate) + '</div>' : '') +
           (j.dueDate ? '<div class="tiny">Target finish: ' + esc(j.dueDate) + '</div>' : '') + IO.progressHtml(j) +
+          (r.punch.rows.length ? '<div class="small muted">Punch list: ' + r.punch.open + ' open · ' + r.punch.pending + ' awaiting sync · ' + r.punch.ready + ' ready for review</div>' : '') +
           (r.ready ? '<div class="small"><span class="pill done">QC checklist complete</span></div>' : r.next ? '<div class="small"><b>Next QC step:</b> ' + esc(r.next.text) + '</div>' : r.waiting.length ? '<div class="small muted">Waiting for timed proof</div>' : '') + '</div>';
       }
       function section(label, rows, empty) {
         return '<h3>' + label + '</h3>' + (rows.length ? '<div class="workflow-projects">' + rows.map(project).join('') + '</div>' : '<div class="card small muted">' + empty + '</div>');
       }
+      var review = [];
+      plan.current.concat(plan.upcoming).forEach(function (r) { r.punch.rows.forEach(function (item) { if (item.status === 'ready') review.push({job:r.job,item:item}); }); });
+      if (review.length) html += '<h3>Corrections ready for review (' + review.length + ')</h3><div class="workflow-projects">' + review.slice(0,5).map(function (r) {
+        return '<div class="card"><b>' + esc(r.item.step.text) + '</b><div class="small muted">' + esc(r.job.name) + ' · ' + esc(r.item.meta.location) + '</div><button class="btn sm" style="margin-top:8px" data-action="open-step" data-job="' + esc(r.job.id) + '" data-step="' + esc(r.item.step.id) + '">Review photo</button></div>';
+      }).join('') + '</div>' + (review.length > 5 ? '<button class="btn block" data-action="nav" data-view="jobs">See all projects</button>' : '');
       html += section('Needs attention', plan.attention, 'No projects flagged for attention.') +
         section('QC checklist complete', plan.ready.filter(function (r) { return !r.attention; }), 'No completed checklists without outstanding flags.') +
         section('In progress', plan.current.filter(function (r) { return !r.attention && !r.ready; }), 'No other current projects.') +
@@ -319,6 +325,7 @@
     input.click();
   };
 })(window);
+
 
 
 
