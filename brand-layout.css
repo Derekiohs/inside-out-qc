@@ -122,3 +122,24 @@ a[href]:not([aria-disabled="true"]):active,
 }
 button:disabled,[data-action][aria-disabled="true"] {cursor:not-allowed;opacity:.55}
 button[aria-busy="true"] {cursor:progress;opacity:.8}
+
+
+
+/* Role-specific workflow: use the existing brand and consistent tap feedback. */
+.workflow-header {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.workflow-header h2 {margin:0}
+.workflow-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.workflow-metrics .card {display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;font:inherit;color:var(--text);margin:0;min-width:0}
+.workflow-metrics strong {font-size:28px;color:var(--primary);line-height:1}
+.workflow-metrics span {font-size:13px;color:var(--text2)}
+.workflow-reasons {display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.workflow-projects {display:grid;gap:12px;margin-bottom:18px}
+.workflow-project {margin:0;min-width:0;overflow-wrap:anywhere}
+.workflow-project .spread {gap:8px}
+.workflow-project .btn {flex-shrink:0}
+.workflow-links {flex-wrap:wrap;margin-top:16px}
+@media(min-width:700px) {
+  #view[data-screen="overview"] .workflow-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .workflow-projects {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:1200px) {.workflow-projects {grid-template-columns:repeat(3,minmax(0,1fr))}}

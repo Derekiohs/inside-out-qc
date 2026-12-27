@@ -11,7 +11,7 @@
       { view: 'settings', icon: '&#9881;', label: 'Settings' }
     ],
     owner: [
-      { view: 'feed', icon: '&#128247;', label: 'Feed' },
+      { view: 'overview', icon: '&#8962;', label: 'Overview' },
       { view: 'flags', icon: '&#9873;', label: 'Flags', badge: function () { return IOJobs.flags(IOStore.jobs(), Date.now()).length; } },
       { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
       { view: 'team', icon: '&#128101;', label: 'Team' },
@@ -106,7 +106,7 @@
     IO.calMove = null;
     var role = IO.role();
     if (!role) { IO.state.view = 'signin'; IO.state.params = {}; IO.render(true); IO.renderNav(); return; }
-    IO.go(role === 'owner' ? 'feed' : 'today', {}, { root: true });
+    IO.go(role === 'owner' ? 'overview' : 'today', {}, { root: true });
   };
 
   // ── Tap and change handling (one listener for the whole app) ──────────────
@@ -164,5 +164,6 @@
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 })(window);
+
 
 
