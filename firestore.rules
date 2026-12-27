@@ -72,6 +72,29 @@ service cloud.firestore {
       allow read: if team();
       allow write: if owner();
     }
+    // A staff member can submit only a fresh, bounded signal for their own account.
+    function validActivitySignal(uid) {
+      let d = request.resource.data;
+      return (field() || supervisor()) && request.auth.uid == uid
+        && get(/databases/$(database)/documents/activityConfig/main).data.trackingEnabled == true
+        && d.createdAt == request.time
+        && d.sentAt is int && d.sentAt >= request.time.toMillis() - 30000
+        && d.sentAt <= request.time.toMillis() + 30000
+        && d.clientId is string && d.clientId.matches('^[a-zA-Z0-9_-]{8,100}$')
+        && ((d.action == 'pulse' && d.keys().hasOnly(['action','clientId','createdAt','sentAt']))
+          || (d.action == 'stop' && d.keys().hasOnly(['action','clientId','createdAt','sentAt','reason'])
+            && d.reason in ['hidden','idle','logout','closed']));
+    }
+    match /activitySignals/{uid} {
+      allow create: if validActivitySignal(uid);
+      allow update: if validActivitySignal(uid)
+        && request.time > resource.data.createdAt
+        && ((request.resource.data.action == 'stop' && resource.data.action == 'pulse')
+          || (request.resource.data.action == 'pulse' && resource.data.action == 'stop'
+            && request.time >= resource.data.createdAt + duration.value(5,'s'))
+          || request.time >= resource.data.createdAt + duration.value(150,'s'));
+      allow read, delete: if false;
+    }
     // Server-only employee activity; the owner can view app measurements.
     // Callable functions authenticate against the staff record and derive time server-side.
     match /activity/{uid} {
@@ -125,3 +148,4 @@ service cloud.firestore {
     // append-only history, and a controlled closeout are separate P0 work.
   }
 }
+

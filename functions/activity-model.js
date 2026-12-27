@@ -1,9 +1,9 @@
 'use strict';
 // Server-derived, approximate foreground activity (not a payroll clock).
 const ZONE = 'America/Chicago';
-const STALE_MS = 120_000;
-const MAX_CREDIT_MS = 75_000;
-const MIN_HEARTBEAT_MS = 45_000;
+const STALE_MS = 240_000;
+const MAX_CREDIT_MS = 195_000;
+const MIN_HEARTBEAT_MS = 150_000;
 const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: ZONE, year:'numeric', month:'2-digit', day:'2-digit' });
 function dayKey(ms) {
   const parts = Object.fromEntries(dayFmt.formatToParts(new Date(ms)).map(p=>[p.type,p.value]));
@@ -30,3 +30,4 @@ function safeName(staff,nameFallback='Field employee') {
   return name||nameFallback;
 }
 module.exports={ZONE,STALE_MS,MAX_CREDIT_MS,MIN_HEARTBEAT_MS,dayKey,shiftDay,duration,credit,splitCredit,weekDays,safeName};
+
