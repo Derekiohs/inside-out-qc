@@ -24,11 +24,15 @@
     badgeStatus=await root.IOBadge.badge(api.unread())?'':'Home Screen badges may be disabled or unavailable on this device.';
     if(uid()===user)refresh();
   }
+  function inboxDeadline(promise){
+    var timer;
+    return Promise.race([promise,new Promise(function(_,reject){timer=setTimeout(function(){reject(Error('Inbox refresh timed out'));},15000);})]).finally(function(){clearTimeout(timer);});
+  }
   // Recover recent server alerts even when the phone delivered the banner
   // but the background worker did not persist it. No polling or new rules.
   async function syncInbox(force){
     var user=uid();if(!user)return;
-    if(inboxPending)return;
+    if(inboxPending)return inboxPending;
     var queryDue=force||Date.now()-lastInboxSync>=60000;
     var task=(async function(){
       var events=[];
@@ -40,30 +44,37 @@
           if(reg){inboxReg=reg;events=await root.IOBadge.notifications(reg);}
           if(events.length)await syncBadge('merge',events);
         }catch(e){}
-        if(!queryDue||!navigator.onLine||uid()!==user)return;
+        if(uid()!==user)return;
+        if(!navigator.onLine){inboxStatus='Offline · reconnect and retry.';if(force)IO.toast('Offline — inbox not refreshed.',true);return;}
+        if(!queryDue)return;
         var previousSync=lastInboxSync;lastInboxSync=Date.now();
         var modules=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-firestore.js')]);
         var s={f:modules[1],db:modules[1].getFirestore(modules[0].getApp())};
         var names={active:'Employee active',ended:'Employee session ended',daily:'Daily activity summary',weekly:'Weekly activity report',photo:'Photo uploaded',photoTest:'TEST: Photo uploaded'};
         var from=Math.max(Date.now()-7*86400000,force||!previousSync?0:previousSync-120000);
         var q=s.f.query(s.f.collection(s.db,'activityEvents'),s.f.where('at','>=',from),s.f.orderBy('at','desc'),s.f.limit(100));
-        var result=await s.f.getDocsFromServer(q);
+        var result=await inboxDeadline(s.f.getDocsFromServer(q));
         if(uid()!==user)return;
         events=result.docs.map(function(doc){var d=doc.data();return {eventId:doc.id,title:names[d.type],at:d.at};}).filter(function(d){return !!d.title;});
-        await syncBadge('merge',events);inboxStatus='Last 7 days synced (up to 100 alerts).';
-      }catch(e){if(uid()===user){lastInboxSync=0;inboxStatus='Recent alerts could not sync. Tap Refresh inbox to retry.';}}
+        await syncBadge('merge',events);
+        if(uid()!==user)return;
+        inboxStatus='Refreshed at '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})+(force?' · '+events.length+' recent alert'+(events.length===1?'':'s'):'');
+        if(force)IO.toast('Inbox refreshed.');
+      }catch(e){if(uid()===user){lastInboxSync=0;inboxStatus='Refresh failed · tap to retry.';if(force)IO.toast('Could not refresh inbox. Try again.',true);}}
       finally{if(uid()===user)refresh();}
-    })();inboxPending=task;try{await task;}finally{if(inboxPending===task)inboxPending=null;}
+    })();
+    inboxPending=task;refresh();
+    try{await task;}finally{if(inboxPending===task){inboxPending=null;if(uid()===user)refresh();}}
   }
   function alertsHtml(){
     if(!uid())return '';
     var n=api.unread(),items=inbox.items.slice(0,25);
     return '<div class="card"><div class="spread"><b>Notifications'+(n?' ('+n+' unread)':'')+'</b><button class="btn sm" data-action="alerts-read"'+(!n?' disabled':'')+'>Mark all read</button></div>'+
-      '<p class="small muted">Recent activity alerts. Unread count is specific to this device.</p><div class="spread small"><span>'+IO.esc(inboxStatus||'')+'</span><button class="btn sm" data-action="alerts-refresh">Refresh inbox</button></div>'+
+      '<p class="small muted">Recent activity alerts. Unread count is specific to this device.</p><div class="spread small"><span role="status" aria-live="polite">'+IO.esc(inboxPending?'Refreshing inbox…':inboxStatus||'')+'</span><button class="btn sm" data-action="alerts-refresh"'+(inboxPending?' disabled aria-busy="true"':'')+'>'+(inboxPending?'Refreshing…':'Refresh inbox')+'</button></div>'+
       (badgeStatus?'<p class="tiny muted">'+IO.esc(badgeStatus)+'</p>':'')+
       (items.length?items.map(function(x){return '<div class="spread small" style="margin-top:10px"><span>'+(!x.read?'● ':'')+IO.esc(x.title)+'</span><span class="tiny muted">'+IO.esc(new Date(x.at).toLocaleString())+'</span></div>';}).join(''):'<p class="small muted">No alerts received yet.</p>')+'</div>';
   }
-  IO.actions['alerts-refresh']=function(){syncInbox(true);};
+  IO.actions['alerts-refresh']=function(){return syncInbox(true);};
   IO.actions['alerts-read']=async function(){
     var user=uid();if(!user)return;await syncBadge('read');
     if(uid()!==user)return;try{var reg=inboxReg||await navigator.serviceWorker?.getRegistration(new URL('./activity-push/',root.location.href).href);if(uid()!==user||!reg)return;reg.active?.postMessage({type:'iohs-mark-read'});for(var n of await reg.getNotifications()){if(n.data?.activity===true)n.close();}}catch(e){}
@@ -157,4 +168,5 @@
   }
   IOStore.onChange(changed);changed();
 })(window);
+
 
