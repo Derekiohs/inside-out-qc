@@ -6,7 +6,7 @@
   var api=root.IOActivity={enabled:enabled,memberHtml:function(){return '';},reportHtml:function(){return '';},watchTeam:function(){},refreshTeam:function(){}};
   if(!enabled)return; // no network imports, listeners or timers during disabled rollout
 
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=60000, STALE=120000;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/', IDLE=300000, BEAT=180000, STALE=240000;
   var sdk=null, loading=null, ctx=null, ownerWatch=null, presence=new Map(), daily=new Map();
   var readyPeople=false, readyDaily=false, error=false, lastDraw=0, weekly=null;
   var dayFmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -21,17 +21,20 @@
   function drawTeam(){if(teamVisible()){lastDraw=Date.now();IO.render(false);}}
   function openSdk(){
     if(sdk)return Promise.resolve(sdk);
-    if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-firestore.js'),import(SDK+'firebase-functions.js')]).then(function(m){
-      var app=m[0].getApp();sdk={fs:m[1],db:m[1].getFirestore(app),fn:m[2],functions:m[2].getFunctions(app,'us-central1')};return sdk;
+    if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-firestore.js')]).then(function(m){
+      var app=m[0].getApp();sdk={fs:m[1],db:m[1].getFirestore(app)};return sdk;
     }).catch(function(e){loading=null;throw e;});
     return loading;
   }
   function call(c,name,data){
     return openSdk().then(function(s){
       if(!matches(c))throw new Error('Session changed');
-      // Only Firebase Auth supplies the UID; never accept an identity from the client.
-      return s.fn.httpsCallable(s.functions,name)(data);
-    }).then(function(r){return r.data;});
+      // No public callable endpoint; own UID only, with server-side membership checks.
+      var action=name==='activityPulse'?'pulse':'stop';
+      var signal={action:action,clientId:data.clientId,createdAt:s.fs.serverTimestamp(),sentAt:Date.now()};
+      if(action==='stop')signal.reason=data.reason;
+      return s.fs.setDoc(s.fs.doc(s.db,'activitySignals',c.uid),signal).then(function(){return {active:action==='pulse'};});
+    });
   }
   function ackKey(c){return 'iohs_activity_notice_v1_'+c.uid;}
   function readAck(c){try{return localStorage.getItem(ackKey(c))==='yes';}catch(e){return false;}}
@@ -44,7 +47,7 @@
     },function(e){
       if(matches(c)){
         c.failures++; // Stop retrying an explicitly disabled or unauthorized feature until reload/sign-in.
-        c.retryAt=/^(functions\/)?(failed-precondition|permission-denied|unauthenticated)$/.test(e&&e.code||'')?Infinity:Date.now()+Math.min(1800000,300000*Math.pow(2,Math.min(c.failures-1,3)));
+        c.retryAt=/^(functions\/)?(failed-precondition|unauthenticated)$/.test(e&&e.code||'')?Infinity:Date.now()+Math.min(300000,30000*Math.pow(2,Math.min(c.failures-1,4)));
       }
     }).finally(function(){
       c.pending=false;if(!matches(c))return;
@@ -162,6 +165,7 @@
   document.addEventListener('visibilitychange',function(){if(document.visibilityState!=='visible'){stop(ctx,'hidden');if(ownerWatch)clearWatch();}else if(teamVisible())watchTeam();});
   window.addEventListener('pagehide',function(){stop(ctx,'closed');});
   window.addEventListener('offline',function(){if(ctx)ctx.active=false;});
-  IOStore.onChange(syncUser);
+  IOStore.onChange(syncUser);syncUser();
   setInterval(tick,10000);
 })(window);
+
