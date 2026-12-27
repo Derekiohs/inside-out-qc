@@ -3,7 +3,7 @@
   'use strict';
   var IO=root.IO,enabled=root.IO_CONFIG&&root.IO_CONFIG.activityPushEnabled===true;
   var api=root.IOPush={settingsHtml:function(){return '';},notificationsHtml:function(){return '';},phoneAlertsHtml:function(){return '';},unread:function(){return 0;}};if(!enabled)return;
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]},inboxReg=null,lastInboxSync=0,inboxPending=null,inboxStatus='',badgeStatus='',readBusy=false,badgeQueue=Promise.resolve(),ownerEpoch=0,alertFilter='unread',alertLimit=25,holdTap=false,holdTimer;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]},inboxReg=null,lastInboxSync=0,inboxPending=null,inboxStatus='',badgeStatus='',readBusy=false,badgeQueue=Promise.resolve(),ownerEpoch=0,alertFilter='unread',alertLimit=5,holdTap=false,holdTimer;
   function uid(){return IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='owner'?IOStore.user.uid:'';}
   function marker(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
   function save(value){try{if(value)localStorage.setItem(KEY,JSON.stringify(value));else localStorage.removeItem(KEY);}catch(e){}}
@@ -13,9 +13,9 @@
   api.deferRender=function(){return holdTap;};
   function refresh(){
     if(!uid())return;
-    // The Settings view is a protected form: IO.render(false) intentionally
-    // skips it. Update only our independent panel and keep unsaved inputs.
-    if(IO.state.view==='settings'&&!holdTap){
+    // Update the inbox on Overview and setup controls in Settings independently.
+    // Preserve project cards, input fields and active touches.
+    if((IO.state.view==='overview'||IO.state.view==='settings')&&!holdTap){
       function updatePanel(id,html){
         var panel=document.getElementById?.(id);
         if(panel&&panel._ioPushHtml!==html){panel._ioPushHtml=html;panel.innerHTML=html;}
@@ -121,9 +121,9 @@
   }
   IO.actions['alerts-refresh']=function(){return syncInbox(true);};
   IO.actions['alerts-filter']=function(el){
-    alertFilter=el.getAttribute('data-filter')==='all'?'all':'unread';alertLimit=25;holdTap=false;clearTimeout(holdTimer);refresh();
+    alertFilter=el.getAttribute('data-filter')==='all'?'all':'unread';alertLimit=5;holdTap=false;clearTimeout(holdTimer);refresh();
   };
-  IO.actions['alerts-more']=function(){alertLimit+=25;holdTap=false;clearTimeout(holdTimer);refresh();};
+  IO.actions['alerts-more']=function(){alertLimit+=10;holdTap=false;clearTimeout(holdTimer);refresh();};
   // Local acknowledgement is applied synchronously, before any storage/OS work.
   // Also store a cutoff so server recovery cannot resurrect older unread alerts.
   async function changeAlerts(action,payload,success){
@@ -154,7 +154,7 @@
     if(!uid()||readBusy||!root.IOBadge)return;
     var epoch=ownerEpoch,ids=inbox.items.filter(x=>!x.read).map(x=>x.id);
     // Even when the count is already zero, respond to the tap and clear stale OS badges.
-    readBusy=true;alertFilter='unread';alertLimit=25;
+    readBusy=true;alertFilter='unread';alertLimit=5;
     try{await changeAlerts('readThrough',{ids:ids,at:Date.now()},ids.length?'All notifications marked read.':'No unread notifications.');}
     finally{if(epoch===ownerEpoch){readBusy=false;refresh();}}
   };
@@ -167,7 +167,7 @@
     var ids=inbox.items.filter(x=>x.read).map(x=>x.id);
     if(ids.length&&root.confirm('Delete '+ids.length+' read notification'+(ids.length===1?'':'s')+' from this device?'))return changeAlerts('deleteIds',ids,'Read notifications deleted.');
   };
-  function openAlerts(){if(uid())IO.go('settings',{}, {root:true});}
+  function openAlerts(){if(uid()){alertFilter='unread';alertLimit=5;IO.go('overview',{}, {root:true});}}
   if(navigator.serviceWorker)navigator.serviceWorker.addEventListener('message',function(e){
     if(e.data?.type==='iohs-alert-updated'&&uid()){syncBadge(e.data.event?'add':'readState',e.data.event);}
     if(e.data?.type==='iohs-open-alerts'&&uid()){if(e.data.event)syncBadge('add',e.data.event);openAlerts();}
@@ -252,7 +252,7 @@
   IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
     try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'remove',m.token);await s.m.deleteToken(s.messaging);save(null);detach();await syncBadge('reset');try{inboxReg?.active?.postMessage({type:'iohs-reset-inbox'});}catch(e){}status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
   };
-  function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;ownerEpoch++;readBusy=false;alertFilter='unread';alertLimit=25;holdTap=false;clearTimeout(holdTimer);status='';lastInboxSync=0;inbox={items:[]};inboxStatus='';detach();var m=marker();
+  function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;ownerEpoch++;readBusy=false;alertFilter='unread';alertLimit=5;holdTap=false;clearTimeout(holdTimer);status='';lastInboxSync=0;inbox={items:[]};inboxStatus='';detach();var m=marker();
     if(m?.uid&&((previous&&previous!==user&&m.uid===previous)||(user&&m.uid!==user))){save(null);inbox={items:[]};var prior=mirror(m.uid);saveMirror(m.uid,{items:[],deleted:prior?.deleted||[],readThrough:prior?.readThrough||0});try{inboxReg?.active?.postMessage({type:'iohs-reset-inbox'});}catch(e){}syncBadge('reset');if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
     if(!user){if(previous)syncBadge('reset');return;}
     syncBadge('readState');syncInbox(false);
@@ -260,6 +260,7 @@
   }
   IOStore.onChange(changed);changed();
 })(window);
+
 
 
 
