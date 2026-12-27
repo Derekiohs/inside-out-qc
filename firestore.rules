@@ -1,6 +1,11 @@
 rules_version = '2';
-// QC-001 draft: provision staff in the trusted Firebase console/Admin SDK.
-// Do not deploy before migrating staff/jobs and updating the client queries.
+// Existing IOHS staff, assignments, templates, settings and activity collections.
+// jobs/{jobId}: existing job fields (status, steps, state, assignedUids, timestamps,
+// contact/schedule metadata); newly protected optional qcReviews map keyed by
+// correction step id, qcLastReviewId string, qcCloseout {uid, signedAt}.
+// Review entry: decision, token, photoPath, reason, owner uid, server timestamp.
+// Legacy closed projects remain readable but have no verified sign-off record.
+// Draft: validate in the emulator and review before deploying.
 service cloud.firestore {
   match /databases/{database}/documents {
     function staff() {
@@ -38,7 +43,7 @@ service cloud.firestore {
     }
     function supervisorEdit() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return supervisor() && assigned()
+      return supervisor() && request.auth.uid in resource.data.assignedUids
         && affected.hasOnly(['name','client','phone','address','startDate','dueDate','notes','status',
           'steps','templateIds','state','updatedAt','assignedUids'])
         && (!affected.hasAny(['assignedUids']) ||
@@ -53,16 +58,101 @@ service cloud.firestore {
       allow list: if owner() || (supervisor() && resource.data.role == 'field' && resource.data.active == true);
       allow write: if false;
     }
+    // The PM is the only signatory. Full checklist/evidence evaluation runs
+    // in a transaction in the client; rules enforce the owner-only authority,
+    // valid sign-off envelope and no simultaneous edits to the reviewed work.
+    function validJob(data) {
+      return data.assignedUids is list
+        && data.get('status','active') in ['active','paused','done']
+        && data.get('steps',[]) is list
+        && data.get('state',{}) is map
+        && data.get('updatedAt',0) is int
+        && data.get('qcReviews',{}) is map
+        && data.get('qcReviews',{}).size() <= 300;
+    }
+    function noNewReviewFields(data) {
+      return !data.keys().hasAny(['qcReviews','qcLastReviewId','qcCloseout']);
+    }
+    function isOpen(data) { return data.get('status','active') in ['active','paused']; }
+    function ordinaryJobEdit() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return isOpen(resource.data) && isOpen(request.resource.data)
+        && !affected.hasAny(['qcReviews','qcLastReviewId','qcCloseout','createdAt','createdBy'])
+        && (
+          (owner() && validAssignments())
+          || (supervisorEdit() && request.resource.data.get('steps',[]).hasAll(resource.data.get('steps',[])))
+          || (field() && assigned() && affected.hasOnly(['state','updatedAt'])
+             && request.resource.data.state is map && request.resource.data.updatedAt is int)
+        );
+    }
+    function validReviewEntry(r, jobId, id) {
+      return r is map
+        && r.keys().hasAll(['decision','token','photoPath','reason','uid','at'])
+        && r.keys().hasOnly(['decision','token','photoPath','reason','uid','at'])
+        && r.uid == request.auth.uid && r.at == request.time
+        && r.decision in ['approved','returned']
+        && r.token is string && r.token.size() > 0 && r.token.size() <= 16384
+        && r.photoPath is string && r.photoPath.size() <= 1024
+        && r.photoPath.matches('^jobs/' + jobId + '/' + id + '/[^/]+$')
+        && r.reason is string && r.reason.size() <= 500
+        && (r.decision != 'returned' || r.reason.size() > 0);
+    }
+    function latestPhotoMatches(state, id, path) {
+      let proofs = state[id].proofs;
+      let latest = proofs[proofs.size()-1];
+      return state[id].done == true && proofs is list && proofs.size() > 0
+        && latest.type == 'photo' && latest.path == path
+        && latest.url is string && latest.url.matches('^https://.*');
+    }
+    function reviewEdit(jobId) {
+      let d = request.resource.data;
+      let id = d.qcLastReviewId;
+      let reviews = d.qcReviews;
+      return owner() && isOpen(resource.data) && isOpen(d)
+        && d.diff(resource.data).affectedKeys().hasOnly(['qcReviews','qcLastReviewId','updatedAt'])
+        && id is string && id.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && reviews.diff(resource.data.get('qcReviews',{})).affectedKeys().hasOnly([id])
+        && id in reviews && validReviewEntry(reviews[id], jobId, id)
+        // Returned evidence cannot be approved without a newly linked photo.
+        && (reviews[id].decision != 'approved'
+          || !(id in resource.data.get('qcReviews',{}))
+          || resource.data.qcReviews[id].decision != 'returned'
+          || resource.data.qcReviews[id].photoPath != reviews[id].photoPath)
+        && id in resource.data.state
+        && latestPhotoMatches(resource.data.state, id, reviews[id].photoPath);
+    }
+    function validCloseout(record) {
+      return record is map
+        && record.keys().hasAll(['uid','signedAt'])
+        && record.keys().hasOnly(['uid','signedAt'])
+        && record.uid == request.auth.uid && record.signedAt == request.time;
+    }
+    function closeoutEdit() {
+      let d = request.resource.data;
+      return owner()
+        && d.diff(resource.data).affectedKeys().hasOnly(['status','qcCloseout','updatedAt'])
+        && ((isOpen(resource.data) && d.status == 'done' && validCloseout(d.get('qcCloseout',null))
+          && resource.data.get('steps',[]).size() > 0)
+          || (resource.data.status == 'done' && d.status == 'active' && !('qcCloseout' in d)));
+    }
+    // Dispatch one mutually exclusive transition, avoiding redundant role
+    // lookups and expression expansion for denied operations.
+    function jobUpdate(jobId) {
+      let d = request.resource.data;
+      let affected = d.diff(resource.data).affectedKeys();
+      return request.auth != null && validJob(d)
+        && ((!isOpen(resource.data) || !isOpen(d) || affected.hasAny(['qcCloseout']))
+          ? closeoutEdit()
+          : (affected.hasAny(['qcReviews','qcLastReviewId'])
+            ? reviewEdit(jobId) : ordinaryJobEdit()));
+    }
     match /jobs/{jobId} {
       allow read: if owner() || assigned();
-      allow create: if (owner() && validAssignments()) || (supervisor() && supervisorAssignments(request.resource.data.assignedUids));
-      allow update: if (owner() && validAssignments()) || supervisorEdit() ||
-        (field() && assigned()
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['state', 'updatedAt'])
-          && request.resource.data.state is map
-          && request.resource.data.updatedAt is int);
-      allow delete: if owner();
+      allow create: if validJob(request.resource.data) && isOpen(request.resource.data)
+        && noNewReviewFields(request.resource.data)
+        && ((owner() && validAssignments()) || (supervisor() && supervisorAssignments(request.resource.data.assignedUids)));
+      allow update: if jobUpdate(jobId);
+      allow delete: if owner() && isOpen(resource.data);
     }
     match /templates/{id} {
       allow read: if team();
@@ -144,8 +234,8 @@ service cloud.firestore {
         && resource.data.status in ['succeeded','failed'];
       allow list, update: if false;
     }
-    // Everything else is denied by default. Proof state validation,
-    // append-only history, and a controlled closeout are separate P0 work.
+    // Everything else is denied by default. Comprehensive proof validation and append-only review history remain follow-up work.
   }
 }
+
 
