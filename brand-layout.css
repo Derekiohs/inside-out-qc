@@ -143,3 +143,13 @@ button[aria-busy="true"] {cursor:progress;opacity:.8}
   .workflow-projects {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(min-width:1200px) {.workflow-projects {grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+
+/* Notification controls remain comfortably tappable on phones. */
+#iohs-notifications button {min-height:44px;touch-action:manipulation}
+.alert-tabs {display:flex;gap:8px;margin:12px 0}
+.alert-tabs .btn {flex:1;min-width:0}
+.alert-row {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.alert-content {display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.alert-delete {flex-shrink:0}
+#iohs-notifications>.btn.block {margin-top:10px}
