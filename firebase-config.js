@@ -7,7 +7,7 @@
    Everyone else who signs in gets the field view. */
 globalThis.IO_CONFIG = {
   // Enable only after scoped activity functions and notices are verified in production.
-  activityTrackingEnabled: false,
+  activityTrackingEnabled: true,
   activityPushEnabled: true, // independent rollout gate
   firebase: {
     apiKey: 'AIzaSyCUVlc2v5rnAKCbRUKhd36W_x3mtqulcsU',
