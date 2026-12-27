@@ -111,3 +111,13 @@
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
+
+
+/* Shared touch/keyboard feedback for all enabled app actions, including icon-only controls. */
+button:not(:disabled):not([aria-disabled="true"]):active,
+[data-action]:not(:disabled):not([aria-disabled="true"]):active,
+.io-action-pressed:not(:disabled):not([aria-disabled="true"]) {
+  outline:2px solid var(--orange);outline-offset:-2px;filter:brightness(.92)
+}
+button:disabled,[data-action][aria-disabled="true"] {cursor:not-allowed;opacity:.55}
+button[aria-busy="true"] {cursor:progress;opacity:.8}
