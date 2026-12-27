@@ -117,12 +117,20 @@
       return;
     }
     var fn = IO.actions[el.getAttribute('data-action')];
-    if (!fn) return;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') { if (el.tagName === 'A') e.preventDefault(); return; }
+    if (typeof fn !== 'function') return;
+    // One short, consistent press indicator for every enabled delegated action.
+    el.classList.add('io-action-pressed');
+    clearTimeout(el._ioPressTimer);
+    el._ioPressTimer = setTimeout(function () { el.classList.remove('io-action-pressed'); }, 240);
     if (el.tagName === 'A') e.preventDefault();
     e.stopPropagation();
     // Leaving a step sheet for another screen: close it first
     if (el.closest('#sheet') && /^(open-job|nav)$/.test(el.getAttribute('data-action'))) IO.closeSheet();
-    try { fn(el, e); } catch (err) { IO.fail(err); }
+    try {
+      var result = fn(el, e);
+      if (result && typeof result.then === 'function') Promise.resolve(result).catch(IO.fail);
+    } catch (err) { IO.fail(err); }
   });
   document.addEventListener('change', function (e) {
     var el = e.target.closest('[data-change]');
@@ -156,4 +164,5 @@
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 })(window);
+
 
