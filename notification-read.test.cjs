@@ -90,3 +90,40 @@ test('notification touch handlers hold the actual settings renderer until the ta
  for(const fn of [...timers.values()])fn();
  assert.equal(root.IOPush.deferRender(),false);
 });
+
+test('actual protected Settings form: All alerts opens, mark read and delete update the mounted panel without replacing typed fields',async()=>{
+ // Use the production router, notification script and Settings view together.
+ // The real Settings form intentionally ignores non-forced whole-view renders.
+ let writes=0,panelWrites=0,screen='',panelHtml='',change,navRenders=0;
+ const panel={set innerHTML(v){panelWrites++;panelHtml=v;},get innerHTML(){return panelHtml;}};
+ const view={set innerHTML(v){writes++;screen=v;
+   const start=v.indexOf('<div id="iohs-push-panel">'),end=v.indexOf('<div class="card"><b>Backup',start);
+   assert.ok(start>=0);panelHtml=v.slice(start+'<div id="iohs-push-panel">'.length,end-6);delete panel._ioPushHtml;
+ },get innerHTML(){return screen;}};
+ const input={value:'Unsaved typed name'};
+ const elements={view,title:{},back:{},topbar:{},'iohs-push-panel':panel,'set-ownerName':input,toast:{}};
+ const document={getElementById:id=>elements[id],addEventListener(){}};
+ const eventTime=Date.now()-1000;
+ let persisted=B.mutate(null,'merge',[{eventId:'a',title:'Photo uploaded',at:eventTime},{eventId:'b',title:'Employee active',at:eventTime}]);
+ const memory=new Map();
+ const IOStore={mode:'firebase',user:{uid:'owner',role:'owner'},pending:0,settings:()=>({ownerName:'Saved owner'}),onChange:f=>change=f};
+ const window={IO_CONFIG:{activityPushEnabled:true},IOBadge:{...B,update:async(a,p,prior)=>(persisted=B.mutate(persisted,a,p,prior)),badge:async()=>true},scrollY:0,scrollTo(){},location:{href:'https://example.test/inside-out-qc/'}};
+ const ctx={window,document,IOStore,navigator:{onLine:false},localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v)},Date,Promise,Set,URL,setTimeout,clearTimeout,console};
+ vm.runInNewContext(fs.readFileSync('ui-common.js','utf8'),ctx);
+ vm.runInNewContext(fs.readFileSync('owner-ui.js','utf8'),ctx);
+ vm.runInNewContext(fs.readFileSync('activity-push.js','utf8'),ctx);
+ const IO=window.IO;IO.hydrateThumbs=()=>{};IO.renderNav=()=>navRenders++;IO.toast=()=>{};
+ IO.go('settings',{}, {root:true});await tick();await tick();
+ assert.equal(IO.views.settings.form,true);assert.equal(writes,1);
+ assert.match(panelHtml,/All alerts \(2\)/);assert.equal(window.IOPush.unread(),2);
+ IO.actions['alerts-filter']({getAttribute:()=> 'all'});
+ assert.match(panelHtml,/data-filter="all" aria-pressed="true"/);
+ assert.match(panelHtml,/data-id="a"/);
+ const mark=IO.actions['alerts-read']();assert.match(panelHtml,/No unread notifications/);await mark;
+ assert.match(panelHtml,/Notifications · 0 unread/);
+ IO.actions['alerts-filter']({getAttribute:()=> 'all'});assert.match(panelHtml,/data-id="a"/);
+ await IO.actions['alerts-delete']({getAttribute:()=> 'a'});
+ assert.doesNotMatch(panelHtml,/data-id="a"/);assert.match(panelHtml,/All alerts \(1\)/);
+ await IO.actions['alerts-refresh']();assert.doesNotMatch(panelHtml,/data-id="a"/);
+ assert.equal(writes,1);assert.equal(input.value,'Unsaved typed name');assert.ok(panelWrites>3);assert.ok(navRenders>1);
+});
