@@ -36,6 +36,7 @@
       s.items.sort((a,b)=>b.at-a.at);s.items=s.items.slice(0,999);
     }
     if(action==='read')s.items.forEach(function(x){x.read=true;});
+    if(action==='readIds'){var ids=new Set(Array.isArray(payload)?payload:[]);s.items.forEach(function(x){if(ids.has(x.id))x.read=true;});}
     if(action==='reset')s.items=[];
     return s;
   }
@@ -67,3 +68,4 @@
   }
   root.IOBadge={update:update,count:count,badge:badge,mutate:mutate,notifications:notifications,notificationEvent:notificationEvent};
 })(globalThis);
+

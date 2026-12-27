@@ -13,10 +13,16 @@ async function inform(type,event){
   clients.forEach(function(c){c.postMessage({type:type,event:event});});
 }
 self.addEventListener('message',function(event){
-  if(!['iohs-mark-read','iohs-reset-inbox'].includes(event.data?.type))return;
+  if(!['iohs-mark-read','iohs-mark-read-items','iohs-reset-inbox'].includes(event.data?.type))return;
   event.waitUntil((async function(){
-    try{for(var n of await self.registration.getNotifications())if(n.data?.activity===true)n.close();}catch(e){}
-    await updateBadge(event.data.type==='iohs-mark-read'?'read':'reset');
+    var type=event.data.type,ids=type==='iohs-mark-read-items'&&Array.isArray(event.data.ids)?event.data.ids.filter(id=>typeof id==='string'&&id.length>0&&id.length<=150).slice(0,999):[];
+    var selected=new Set(ids);
+    try{for(var n of await self.registration.getNotifications()){
+      var item=self.IOBadge.notificationEvent(n);
+      if(n.data?.activity===true&&(type!=='iohs-mark-read-items'||(item&&selected.has(item.eventId))))n.close();
+    }}catch(e){}
+    await updateBadge(type==='iohs-mark-read-items'?'readIds':type==='iohs-mark-read'?'read':'reset',ids);
+    if(type==='iohs-mark-read-items')await inform('iohs-alert-updated');
   })());
 });
 self.addEventListener('notificationclick',function(event){
@@ -32,7 +38,7 @@ self.addEventListener('notificationclick',function(event){
   })());
 });
 // Public app configuration and official Firebase Messaging worker SDK.
-importScripts('./activity-badge.js?v=2','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+importScripts('./activity-badge.js?v=3','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 firebase.initializeApp(self.IO_CONFIG.firebase);
 firebase.messaging().onBackgroundMessage(async function(payload){
   var d=payload.data;if(!d||d.activity!=='1')return;
@@ -44,3 +50,4 @@ firebase.messaging().onBackgroundMessage(async function(payload){
   });
   await Promise.all([updateBadge('add',item).catch(function(){}),inform('iohs-alert-updated',item).catch(function(){})]);
 });
+
