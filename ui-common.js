@@ -189,6 +189,25 @@
   IO.actions['close-sheet'] = function () { IO.closeSheet(); };
 
   // ── Job screen (shared) ───────────────────────────────────────────────────
+  IO.punchStatusLabel = function (status) {
+    return {open:'Open', 'needs-photo':'Correction photo needed', uploading:'Awaiting upload', local:'Photo saved on this device', ready:'Ready for PM review', legacy:'Legacy item completed'}[status] || 'Open';
+  };
+  IO.punchListHtml = function (job, now, manager) {
+    var summary = IOJobs.punchSummary(job, now, IOStore.mode === 'firebase');
+    if (!summary.rows.length && !manager) return '';
+    return '<div class="card"><div class="spread"><b>Punch list</b>' +
+      (manager && job.status !== 'done' ? '<button class="btn sm primary" data-action="add-punch" data-job="' + esc(job.id) + '">+ Report deficiency</button>' : '') + '</div>' +
+      '<div class="small muted" style="margin:8px 0">' + summary.open + ' open · ' + summary.pending + ' awaiting sync · ' + summary.ready + ' ready for review</div>' +
+      (summary.rows.length ? summary.rows.map(function (r) {
+        return '<div class="step" style="align-items:flex-start"><div class="st"><div class="t">' + esc(r.step.text) + '</div>' +
+          (r.structured ? '<div class="small muted">' + esc(r.meta.location) + ' · ' + esc(r.meta.responsible) + ' · Due ' + esc(r.meta.dueDate) + '</div>' : '') +
+          '<div class="meta"><span class="pill ' + (r.overdue || r.open || r.status === 'uploading' ? 'warn' : '') + '">' + esc(IO.punchStatusLabel(r.status)) + '</span>' +
+          (r.overdue ? '<span class="pill warn">Overdue</span>' : r.dueToday ? '<span class="pill warn">Due today</span>' : '') +
+          (r.high ? '<span class="pill warn">High priority</span>' : '') + '</div>' +
+          '<button class="btn sm" style="margin-top:6px" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(r.step.id) + '">' + (r.status === 'ready' ? 'Review photo' : 'Open correction') + '</button></div></div>';
+      }).join('') : '<div class="small muted">No deficiencies reported.</div>') + '</div>';
+  };
+
   IO.views.job = {
     title: function (p) { var j = IOStore.job(p.id); return j ? j.name : 'Job'; },
     render: function (p) {
@@ -197,7 +216,7 @@
       var now = Date.now(), ns = IOJobs.nextSteps(job, now);
       var nextId = ns.next && ns.next.id;
       var owner = IO.role() === 'owner', manager = IO.canManageJobs();
-      var phases = IOTemplates.groupByPhase(job.steps);
+      var phases = IOTemplates.groupByPhase(job.steps.filter(function (s) { return !IOJobs.isPunchStep(s); }));
       var html = '<div class="card">' +
         '<div class="spread"><div><b style="font-size:18px">' + esc(job.name) + '</b>' +
         (job.client ? '<div class="small muted">' + esc(job.client) + '</div>' : '') + '</div>' +
@@ -205,7 +224,7 @@
         (job.address ? '<div class="small" style="margin-top:6px"><a target="_blank" rel="noopener" href="' + IO.mapsLink(job.address) + '">' + esc(job.address) + '</a></div>' : '') +
         (job.phone ? '<div class="small"><a href="tel:' + esc(job.phone) + '">' + esc(job.phone) + '</a></div>' : '') +
         (job.notes ? '<div class="small muted" style="margin-top:6px;white-space:pre-wrap">' + esc(job.notes) + '</div>' : '') +
-        IO.progressHtml(job) + '</div>';
+        IO.progressHtml(job) + '</div>' + IO.punchListHtml(job, now, manager);
       ns.waiting.forEach(function (w) {
         html += '<div class="card small"><span class="pill videoPair">Waiting</span> ' + esc(w.step.text.split(':')[0]) +
           ': end video unlocks ' + esc(IO.fmtWhen(w.unlockAt)) + ' (in ' + IO.fmtLeft(w.unlockAt - now) + ')</div>';
@@ -235,7 +254,7 @@
         html += '</details>';
       });
       html += '<div class="stack" style="margin-top:16px">' +
-        (manager ? '<button class="btn block" data-action="add-punch" data-job="' + esc(job.id) + '">+ Add a punch-list item or extra step</button>' +
+        (manager ? '<button class="btn block" data-action="add-extra-step" data-job="' + esc(job.id) + '">+ Add extra QC step</button>' +
         '<button class="btn block" data-action="add-template-to-job" data-job="' + esc(job.id) + '">+ Add steps from another template</button>' +
         '<button class="btn block" data-action="edit-job" data-job="' + esc(job.id) + '">Edit job details</button>' +
         '<button class="btn block" data-action="job-status" data-job="' + esc(job.id) + '">' + (job.status === 'done' ? 'Reopen job' : 'Mark job finished') + '</button>' : '') +
@@ -264,16 +283,41 @@
   };
   IO.actions['add-punch'] = function (el) {
     if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
+    var job = IOStore.job(el.getAttribute('data-job'));
+    if (!job || job.status === 'done') return IO.toast('Reopen the project before adding a correction.', true);
+    IO.openSheet('<h3 style="margin-top:0">Report deficiency</h3>' +
+      '<label class="f" for="pc-text">What needs correction</label><textarea class="input" id="pc-text" maxlength="500" placeholder="e.g. Repair chipped tile edge" required></textarea>' +
+      '<label class="f" for="pc-location">Room / location</label><input class="input" id="pc-location" maxlength="120" placeholder="e.g. Primary bath" required>' +
+      '<label class="f" for="pc-responsible">Responsible trade or person</label><input class="input" id="pc-responsible" maxlength="120" placeholder="e.g. Tile contractor" required>' +
+      '<label class="f" for="pc-dueDate">Due date</label><input class="input" id="pc-dueDate" type="date" required>' +
+      '<label class="f" for="pc-priority">Priority</label><select class="input" id="pc-priority"><option value="normal">Normal</option><option value="high">High</option></select>' +
+      '<p class="small muted">A correction photo is required before this item is ready for review.</p>' +
+      '<div class="btn-row"><button class="btn" data-action="close-sheet">Cancel</button><button class="btn primary" data-action="save-punch" data-job="' + esc(job.id) + '">Add correction</button></div>');
+  };
+  IO.actions['save-punch'] = function (el) {
+    if (el.disabled) return;
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
+    var job = IOStore.job(el.getAttribute('data-job'));
+    if (!job || job.status === 'done') return IO.toast('Reopen the project before adding a correction.', true);
+    var data = {};
+    ['text','location','responsible','dueDate','priority'].forEach(function (k) { data[k] = document.getElementById('pc-' + k).value; });
+    try { data = IOJobs.punchInput(data); } catch (err) { return IO.toast(err.message, true); }
+    var step = Object.assign({id:IOTemplates.newStepId(),kind:'walkout',phase:'Punch list',proof:'photo',tip:'Capture the completed correction clearly.',minHours:0,custom:true,addedBy:IO.me(),addedAt:Date.now()}, data);
+    el.disabled = true; el.textContent = 'Adding…';
+    return IOStore.appendPunchStep(job.id, step).then(function () { IO.closeSheet(); IO.toast('Correction added'); IO.render(true); }, function (err) { el.disabled = false; el.textContent = 'Add correction'; IO.fail(err); });
+  };
+  IO.actions['add-extra-step'] = function (el) {
+    if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var jobId = el.getAttribute('data-job');
     IO.openSheet('<h3 style="margin-top:0">Add a step</h3>' +
       '<label class="f">What needs to be done</label><textarea class="input" id="pn-text" placeholder="e.g. Touch up paint on the hallway corner"></textarea>' +
       '<label class="f">Proof required</label><select class="input" id="pn-proof"><option value="photo">Photo</option><option value="video">Video</option><option value="check">Checkbox</option></select>' +
-      '<label class="f">Section</label><select class="input" id="pn-phase"><option value="Punch list">Punch list (end of job)</option>' +
-      IOTemplates.groupByPhase(IOStore.job(jobId).steps).map(function (ph) { return '<option>' + esc(ph.name) + '</option>'; }).join('') + '</select>' +
+      '<label class="f">Section</label><select class="input" id="pn-phase"><option value="Extra steps">Extra steps</option>' +
+      IOTemplates.groupByPhase(IOStore.job(jobId).steps).filter(function (ph) { return ph.name !== 'Punch list'; }).map(function (ph) { return '<option>' + esc(ph.name) + '</option>'; }).join('') + '</select>' +
       '<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="close-sheet">Cancel</button>' +
-      '<button class="btn primary" data-action="save-punch" data-job="' + esc(jobId) + '">Add step</button></div>');
+      '<button class="btn primary" data-action="save-extra-step" data-job="' + esc(jobId) + '">Add step</button></div>');
   };
-  IO.actions['save-punch'] = function (el) {
+  IO.actions['save-extra-step'] = function (el) {
     if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
     var job = IOStore.job(el.getAttribute('data-job'));
     var text = document.getElementById('pn-text').value.trim();
@@ -338,6 +382,7 @@
     IO.sheetCtx = { jobId: jobId, stepId: stepId };
     var now = Date.now(), st = IOJobs.stepState(job, stepId), ps = IOJobs.pairStage(step, st, now);
     var proofs = st.proofs || [];
+    var correction = step.punch && IOJobs.punchRows(job, now, IOStore.mode === 'firebase').find(function (r) { return r.step.id === stepId; });
     var action = '';
     var a = 'data-job="' + esc(jobId) + '" data-step="' + esc(stepId) + '"';
     if (step.proof === 'check') {
@@ -352,7 +397,7 @@
     } else {
       var word = step.proof === 'video' ? 'video' : 'photo';
       action = st.done
-        ? '<div class="btn-row"><button class="btn" data-action="capture" ' + a + '>+ Add another ' + word + '</button><button class="btn" data-action="uncheck-step" ' + a + '>Mark not done</button></div>'
+        ? '<div class="btn-row"><button class="btn" data-action="capture" ' + a + '>+ Add another ' + word + '</button><button class="btn" data-action="uncheck-step" ' + a + '>' + (correction ? 'Reopen correction' : 'Mark not done') + '</button></div>'
         : '<button class="btn big block primary" data-action="capture" ' + a + '>' + (word === 'video' ? '&#9679; Record video' : '&#128247; Take photo') + '</button>';
     }
     if(step.proof==='photo')action+='<button class="btn block" style="margin-top:8px" data-action="capture" data-library="true" '+a+'>Upload existing photo</button>';
@@ -360,7 +405,8 @@
     IO.openSheet(
       '<div class="tiny">' + esc(step.phase) + ' · step ' + (idx + 1) + ' of ' + job.steps.length + '</div>' +
       '<h3 style="margin:4px 0 8px;font-size:19px">' + esc(step.text) + '</h3>' +
-      '<div class="row">' + IO.proofPill(step) + (st.done ? '<span class="pill done">Done ' + esc(IO.fmtWhen(st.doneAt)) + (st.by ? ' · ' + esc(st.by) : '') + '</span>' : '') + '</div>' +
+      '<div class="row">' + IO.proofPill(step) + (correction ? '<span class="pill warn">' + esc(IO.punchStatusLabel(correction.status)) + '</span>' : st.done ? '<span class="pill done">Done ' + esc(IO.fmtWhen(st.doneAt)) + (st.by ? ' · ' + esc(st.by) : '') + '</span>' : '') + '</div>' +
+      (correction ? '<div class="small muted">' + esc(correction.meta.location) + ' · ' + esc(correction.meta.responsible) + ' · Due ' + esc(correction.meta.dueDate) + '</div>' : '') +
       (step.tip ? '<div class="tip"><b>What good looks like:</b> ' + esc(step.tip) + '</div>' : '') +
       (proofs.length ? '<div class="proofs">' + proofs.map(function (p, i) { return IO.thumbHtml(job, step, i, p); }).join('') + '</div>' : '') +
       (proofs.some(function (p) { return p.stale; }) ? '<div class="pill warn" style="margin-bottom:8px">A file here was old when attached. Take a fresh one on site.</div>' : '') +
@@ -457,5 +503,6 @@
     }).catch(IO.fail);
   };
 })(window);
+
 
 
