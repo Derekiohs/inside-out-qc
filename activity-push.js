@@ -11,9 +11,21 @@
   function installed(){return !!(navigator.standalone||(root.matchMedia&&root.matchMedia('(display-mode: standalone)').matches));}
   function appleMobile(){return /iPhone|iPad|iPod/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);}
   api.deferRender=function(){return holdTap;};
-  function refresh(){if(uid()&&IO.state.view==='settings'){if(!holdTap)IO.render(false);}else if(uid()&&IO.renderNav)IO.renderNav();}
+  function refresh(){
+    if(!uid())return;
+    // The Settings view is a protected form: IO.render(false) intentionally
+    // skips it. Update only our independent panel and keep unsaved inputs.
+    if(IO.state.view==='settings'&&!holdTap){
+      var panel=document.getElementById?.('iohs-push-panel');
+      if(panel){
+        var html=settingsBody();
+        if(panel._ioPushHtml!==html){panel._ioPushHtml=html;panel.innerHTML=html;}
+      }
+    }
+    if(IO.renderNav)IO.renderNav();
+  }
   function holdControl(e){
-    if(e.target?.closest?.('#iohs-notifications button')){clearTimeout(holdTimer);holdTap=true;holdTimer=setTimeout(releaseControl,1500);}
+    if(e.target?.closest?.('#iohs-push-panel button')){clearTimeout(holdTimer);holdTap=true;holdTimer=setTimeout(releaseControl,1500);}
   }
   function releaseControl(){
     if(!holdTap)return;clearTimeout(holdTimer);
@@ -204,11 +216,12 @@
     syncBadge('add',payload.data);
     reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:payload.data.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':payload.data.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true,eventId:String(payload.data.eventId||''),at:Date.now()}}).catch(function(){});
   });}
-  api.settingsHtml=function(){
+  function settingsBody(){
     if(!uid())return '';var registered=marker()?.uid===uid(),active=registered&&root.Notification?.permission==='granted';
     var help=appleMobile()&&!installed()?'On iPhone or iPad, add Inside Out QC to your Home Screen, open it from there, then enable alerts.':!capable()?'Alerts require a supported browser, HTTPS and notification permission.':'Receive employee activity alerts on this device over Wi-Fi or mobile data.';
     return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>'+alertsHtml();
-  };
+  }
+  api.settingsHtml=function(){return uid()?'<div id="iohs-push-panel">'+settingsBody()+'</div>':'';};
   IO.actions['push-enable']=async function(){
     var user=uid();if(!user||busy||!capable()||(appleMobile()&&!installed()))return;busy=true;status='Setting up alerts…';
     try{
@@ -243,6 +256,7 @@
   }
   IOStore.onChange(changed);changed();
 })(window);
+
 
 
 
