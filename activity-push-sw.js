@@ -13,16 +13,20 @@ async function inform(type,event){
   clients.forEach(function(c){c.postMessage({type:type,event:event});});
 }
 self.addEventListener('message',function(event){
-  if(!['iohs-mark-read','iohs-mark-read-items','iohs-reset-inbox'].includes(event.data?.type))return;
+  if(!['iohs-mark-read','iohs-mark-read-items','iohs-reset-inbox','iohs-inbox-change'].includes(event.data?.type))return;
   event.waitUntil((async function(){
-    var type=event.data.type,ids=type==='iohs-mark-read-items'&&Array.isArray(event.data.ids)?event.data.ids.filter(id=>typeof id==='string'&&id.length>0&&id.length<=150).slice(0,999):[];
-    var selected=new Set(ids);
+    var type=event.data.type,action=type==='iohs-mark-read-items'?'readIds':type==='iohs-mark-read'?'read':type==='iohs-reset-inbox'?'reset':event.data.action;
+    if(!['readIds','readThrough','deleteIds','read','reset'].includes(action))return;
+    if(type==='iohs-inbox-change'&&!['readThrough','deleteIds'].includes(action))return;
+    var raw=type==='iohs-inbox-change'?(action==='readThrough'?event.data.payload?.ids:event.data.payload):event.data.ids;
+    var ids=Array.isArray(raw)?raw.filter(id=>typeof id==='string'&&id.length>0&&id.length<=150).slice(0,999):[];
+    var cutoff=action==='readThrough'?Math.min(Number(event.data.payload?.at)||0,Date.now()):0,selected=new Set(ids);
     try{for(var n of await self.registration.getNotifications()){
       var item=self.IOBadge.notificationEvent(n);
-      if(n.data?.activity===true&&(type!=='iohs-mark-read-items'||(item&&selected.has(item.eventId))))n.close();
+      if(n.data?.activity===true&&(action==='read'||action==='reset'||(item&&(selected.has(item.eventId)||(cutoff&&item.at<=cutoff)))))n.close();
     }}catch(e){}
-    await updateBadge(type==='iohs-mark-read-items'?'readIds':type==='iohs-mark-read'?'read':'reset',ids);
-    if(type==='iohs-mark-read-items')await inform('iohs-alert-updated');
+    await updateBadge(action,action==='readThrough'?{ids:ids,at:cutoff}:ids);
+    if(action==='readIds'||action==='readThrough'||action==='deleteIds')await inform('iohs-alert-updated');
   })());
 });
 self.addEventListener('notificationclick',function(event){
@@ -38,7 +42,7 @@ self.addEventListener('notificationclick',function(event){
   })());
 });
 // Public app configuration and official Firebase Messaging worker SDK.
-importScripts('./activity-badge.js?v=3','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+importScripts('./activity-badge.js?v=4','./firebase-config.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 firebase.initializeApp(self.IO_CONFIG.firebase);
 firebase.messaging().onBackgroundMessage(async function(payload){
   var d=payload.data;if(!d||d.activity!=='1')return;
@@ -50,4 +54,5 @@ firebase.messaging().onBackgroundMessage(async function(payload){
   });
   await Promise.all([updateBadge('add',item).catch(function(){}),inform('iohs-alert-updated',item).catch(function(){})]);
 });
+
 

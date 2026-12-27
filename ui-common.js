@@ -84,13 +84,21 @@
   IO.render = function (force) {
     var v = IO.views[IO.state.view];
     if (!v) return;
-    if (!force && v.form) return;
+    if (!force && (v.form || (IO.state.view === 'settings' && root.IOPush?.deferRender?.()))) return;
     var el = document.getElementById('view');
     var y = force ? 0 : window.scrollY;
     document.getElementById('title').textContent = typeof v.title === 'function' ? v.title(IO.state.params) : (v.title || 'Inside Out');
     document.getElementById('back').hidden = !IO.state.stack.length;
     document.getElementById('topbar').hidden = IO.state.view === 'signin';
-    el.innerHTML = v.render(IO.state.params);
+    var html = v.render(IO.state.params);
+    // Settings receive frequent background activity events. Do not rebuild an
+    // unchanged screen (which can cancel a touch or reset accessibility focus).
+    if (!force && IO.state.view === 'settings' && el._ioSettingsHtml === html) {
+      if (IO.renderNav) IO.renderNav();
+      return;
+    }
+    el._ioSettingsHtml = IO.state.view === 'settings' ? html : null;
+    el.innerHTML = html;
     if (v.after) v.after(el, IO.state.params);
     IO.hydrateThumbs(el);
     if (IO.renderNav) IO.renderNav();
@@ -448,3 +456,4 @@
     }).catch(IO.fail);
   };
 })(window);
+
