@@ -2,15 +2,36 @@
 (function(root){
   'use strict';
   var IO=root.IO,enabled=root.IO_CONFIG&&root.IO_CONFIG.activityPushEnabled===true;
-  var api=root.IOPush={settingsHtml:function(){return '';}};if(!enabled)return;
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='';
+  var api=root.IOPush={settingsHtml:function(){return '';},unread:function(){return 0;}};if(!enabled)return;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]};
   function uid(){return IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='owner'?IOStore.user.uid:'';}
   function marker(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
   function save(value){try{if(value)localStorage.setItem(KEY,JSON.stringify(value));else localStorage.removeItem(KEY);}catch(e){}}
   function capable(){return !!(root.isSecureContext&&root.Notification&&navigator.serviceWorker&&root.PushManager);}
   function installed(){return !!(navigator.standalone||(root.matchMedia&&root.matchMedia('(display-mode: standalone)').matches));}
   function appleMobile(){return /iPhone|iPad|iPod/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);}
-  function refresh(){if(uid()&&IO.state.view==='settings')IO.render(false);}
+  function refresh(){if(uid()&&IO.state.view==='settings')IO.render(false);else if(uid()&&IO.renderNav)IO.renderNav();}
+  api.unread=function(){return uid()&&marker()?.uid===uid()&&root.IOBadge?root.IOBadge.count(inbox):0;};
+  async function syncBadge(action,payload){
+    var user=uid();if(!root.IOBadge||(!user&&action!=='reset'))return;
+    try{var s=await root.IOBadge.update(action,payload);
+      if(uid()!==user)return;inbox=s;await root.IOBadge.badge(api.unread());refresh();
+    }catch(e){/* Do not interrupt push or login if local storage is unavailable. */}
+  }
+  function alertsHtml(){
+    if(marker()?.uid!==uid())return '';
+    var n=api.unread(),items=inbox.items.slice(0,25);
+    return '<div class="card"><div class="spread"><b>Notifications'+(n?' ('+n+' unread)':'')+'</b><button class="btn sm" data-action="alerts-read"'+(!n?' disabled':'')+'>Mark all read</button></div>'+
+      '<p class="small muted">Alerts received on this device. Home Screen count clears when marked read; supported devices only.</p>'+
+      (items.length?items.map(function(x){return '<div class="spread small" style="margin-top:10px"><span>'+(!x.read?'● ':'')+IO.esc(x.title)+'</span><span class="tiny muted">'+IO.esc(new Date(x.at).toLocaleString())+'</span></div>';}).join(''):'<p class="small muted">No alerts received yet.</p>')+'</div>';
+  }
+  IO.actions['alerts-read']=function(){if(uid())syncBadge('read');};
+  function openAlerts(){if(uid()&&marker()?.uid===uid())IO.go('settings',{}, {root:true});}
+  if(navigator.serviceWorker)navigator.serviceWorker.addEventListener('message',function(e){
+    if(e.data?.type==='iohs-alert-updated'&&uid())syncBadge('readState');
+    if(e.data?.type==='iohs-open-alerts')openAlerts();
+  });
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&uid())syncBadge('readState');});
   function openSdk(){
     if(sdk)return Promise.resolve(sdk);if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-messaging.js'),import(SDK+'firebase-firestore.js')]).then(async function(m){
       if(!await m[1].isSupported())throw new Error('Push is not supported in this browser.');
@@ -52,12 +73,13 @@
   function detach(){if(unsubscribe)unsubscribe();unsubscribe=null;}
   function attach(s,reg,user){detach();unsubscribe=s.m.onMessage(s.messaging,function(payload){
     if(uid()!==user||marker()?.uid!==user||payload.data?.activity!=='1')return;
+    syncBadge('add',payload.data);
     reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:payload.data.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':payload.data.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true}}).catch(function(){});
   });}
   api.settingsHtml=function(){
     if(!uid())return '';var registered=marker()?.uid===uid(),active=registered&&root.Notification?.permission==='granted';
     var help=appleMobile()&&!installed()?'On iPhone or iPad, add Inside Out QC to your Home Screen, open it from there, then enable alerts.':!capable()?'Alerts require a supported browser, HTTPS and notification permission.':'Receive employee activity alerts on this device over Wi-Fi or mobile data.';
-    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>';
+    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>'+alertsHtml();
   };
   IO.actions['push-enable']=async function(){
     var user=uid();if(!user||busy||!capable()||(appleMobile()&&!installed()))return;busy=true;status='Setting up alerts…';
@@ -71,7 +93,7 @@
       if(!token||uid()!==user){if(token)await s.m.deleteToken(s.messaging);return;}
       await command(s,user,'register',token);
       if(uid()!==user){await s.m.deleteToken(s.messaging);return;}
-      var old=marker();save({uid:user,token:token});attach(s,reg,user);status='Alerts enabled on this device.';
+      var old=marker();save({uid:user,token:token});attach(s,reg,user);syncBadge('readState');status='Alerts enabled on this device.';
       if(old?.uid===user&&old.token!==token)await command(s,user,'remove',old.token).catch(function(){});
     }catch(e){status=e.code==='functions/failed-precondition'?'Alerts are not configured on the server yet.':String(e.message||'Unable to enable alerts.');}
     finally{busy=false;refresh();}
@@ -83,11 +105,12 @@
     finally{busy=false;refresh();}
   };
   IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
-    try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'remove',m.token);await s.m.deleteToken(s.messaging);save(null);detach();status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
+    try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'remove',m.token);await s.m.deleteToken(s.messaging);save(null);detach();await syncBadge('reset');status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
   };
   function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;status='';detach();var m=marker();
-    if(previous&&previous!==user&&m?.uid===previous){save(null);if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
-    if(user&&m?.uid===user&&root.Notification?.permission==='granted'&&capable())openSdk().then(async function(s){var reg=await worker();if(uid()===user)attach(s,reg,user);}).catch(function(){});
+    if(m?.uid&&((previous&&previous!==user&&m.uid===previous)||(user&&m.uid!==user))){save(null);inbox={items:[]};syncBadge('reset');if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
+    if(user&&m?.uid===user&&root.Notification?.permission==='granted'&&capable())openSdk().then(async function(s){var reg=await worker();if(uid()===user){attach(s,reg,user);syncBadge('readState');if(new URLSearchParams(root.location.search).get('alerts')==='1')openAlerts();}}).catch(function(){});
   }
   IOStore.onChange(changed);changed();
 })(window);
+
