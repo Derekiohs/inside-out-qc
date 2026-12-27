@@ -8,7 +8,7 @@
 globalThis.IO_CONFIG = {
   // Enable only after scoped activity functions and notices are verified in production.
   activityTrackingEnabled: false,
-  activityPushEnabled: false, // independent rollout gate
+  activityPushEnabled: true, // independent rollout gate
   firebase: {
     apiKey: 'AIzaSyCUVlc2v5rnAKCbRUKhd36W_x3mtqulcsU',
     authDomain: 'inside-out-qc.firebaseapp.com',
