@@ -91,7 +91,7 @@ test('notification touch handlers hold the actual settings renderer until the ta
  assert.equal(root.IOPush.deferRender(),false);
 });
 
-test('actual protected Settings form: All alerts opens, mark read and delete update the mounted panel without replacing typed fields',async()=>{
+test('real Overview inbox appears before project metrics, opens history and deletes; Settings keeps its independent protected setup form',async()=>{
  // Use the production router, notification script and Settings view together.
  // The real Settings form intentionally ignores non-forced whole-view renders.
  let writes=0,panelWrites=0,phoneWrites=0,screen='',panelHtml='',phoneHtml='',change,navRenders=0;
@@ -99,27 +99,33 @@ test('actual protected Settings form: All alerts opens, mark read and delete upd
  const phone={set innerHTML(v){phoneWrites++;phoneHtml=v;},get innerHTML(){return phoneHtml;}};
  const view={set innerHTML(v){writes++;screen=v;
    const n=v.indexOf('<div id="iohs-notification-panel">'),people=v.indexOf('<div class="card"><b>People'),p=v.indexOf('<div id="iohs-push-panel">'),backup=v.indexOf('<div class="card"><b>Backup'),device=v.indexOf('<div class="card"><b>This phone');
-   assert.ok(n>=0&&n<people&&people<p&&p<backup&&backup<device,'exact requested card order');
-   panelHtml=v.slice(n+'<div id="iohs-notification-panel">'.length,people-6);delete panel._ioPushHtml;
-   phoneHtml=v.slice(p+'<div id="iohs-push-panel">'.length,backup-6);delete phone._ioPushHtml;
+   if(n>=0){
+     const metrics=v.indexOf('<div class="workflow-metrics">');
+     assert.ok(n<metrics&&people<0&&p<0,'inbox above dashboard metrics');
+     panelHtml=v.slice(n+'<div id="iohs-notification-panel">'.length,metrics-6);delete panel._ioPushHtml;
+   }else{
+     assert.ok(people>=0&&people<p&&p<backup&&backup<device,'Settings keeps requested remaining order');
+     phoneHtml=v.slice(p+'<div id="iohs-push-panel">'.length,backup-6);delete phone._ioPushHtml;
+   }
  },get innerHTML(){return screen;}};
  const input={value:'Unsaved typed name'};
  const elements={view,title:{},back:{},topbar:{},'iohs-notification-panel':panel,'iohs-push-panel':phone,'set-ownerName':input,toast:{}};
- const document={getElementById:id=>elements[id],addEventListener(){}};
+ const document={getElementById:id=>id==='iohs-notification-panel'&&!screen.includes('id="iohs-notification-panel"')?undefined:id==='iohs-push-panel'&&!screen.includes('id="iohs-push-panel"')?undefined:elements[id],addEventListener(){}};
  const eventTime=Date.now()-1000;
  let persisted=B.mutate(null,'merge',[{eventId:'a',title:'Photo uploaded',at:eventTime},{eventId:'b',title:'Employee active',at:eventTime}]);
  const memory=new Map();
- const IOStore={mode:'firebase',user:{uid:'owner',role:'owner'},pending:0,settings:()=>({ownerName:'Saved owner'}),onChange:f=>change=f};
+ const IOStore={mode:'firebase',user:{uid:'owner',role:'owner'},pending:0,jobsReady:true,jobs:()=>[],settings:()=>({ownerName:'Saved owner'}),onChange:f=>change=f};
  const window={IO_CONFIG:{activityPushEnabled:true},IOBadge:{...B,update:async(a,p,prior)=>(persisted=B.mutate(persisted,a,p,prior)),badge:async()=>true},scrollY:0,scrollTo(){},location:{href:'https://example.test/inside-out-qc/'}};
- const ctx={window,document,IOStore,navigator:{onLine:false},localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v)},Date,Promise,Set,URL,setTimeout,clearTimeout,console};
+ const swEvents={};const ctx={window,document,IOStore,IOJobs:require('./jobs-model.js'),navigator:{onLine:false,serviceWorker:{addEventListener:(n,f)=>swEvents[n]=f,getRegistration:async()=>null}},localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v)},Date,Promise,Set,URL,setTimeout,clearTimeout,console};
  vm.runInNewContext(fs.readFileSync('ui-common.js','utf8'),ctx);
  vm.runInNewContext(fs.readFileSync('owner-ui.js','utf8'),ctx);
  vm.runInNewContext(fs.readFileSync('activity-push.js','utf8'),ctx);
  const IO=window.IO;IO.hydrateThumbs=()=>{};IO.renderNav=()=>navRenders++;IO.toast=()=>{};
- IO.go('settings',{}, {root:true});await tick();await tick();
+ IO.go('overview',{}, {root:true});await tick();await tick();
  assert.equal(IO.views.settings.form,true);assert.equal(writes,1);
+ IOStore.jobsReady=false;assert.match(IO.views.overview.render(),/iohs-notification-panel[\s\S]*Loading projects/);IOStore.jobsReady=true;
  assert.match(panelHtml,/All alerts \(2\)/);assert.equal(window.IOPush.unread(),2);
- assert.match(phoneHtml,/Phone &amp; desktop alerts/);assert.doesNotMatch(phoneHtml,/All alerts/);assert.doesNotMatch(panelHtml,/Phone &amp; desktop alerts/);const phoneInitialWrites=phoneWrites;
+ assert.doesNotMatch(panelHtml,/Phone &amp; desktop alerts/);assert.equal(phoneWrites,0);
  IO.actions['alerts-filter']({getAttribute:()=> 'all'});
  assert.match(panelHtml,/data-filter="all" aria-pressed="true"/);
  assert.match(panelHtml,/data-id="a"/);
@@ -129,7 +135,29 @@ test('actual protected Settings form: All alerts opens, mark read and delete upd
  await IO.actions['alerts-delete']({getAttribute:()=> 'a'});
  assert.doesNotMatch(panelHtml,/data-id="a"/);assert.match(panelHtml,/All alerts \(1\)/);
  await IO.actions['alerts-refresh']();assert.doesNotMatch(panelHtml,/data-id="a"/);
- assert.equal(writes,1);assert.equal(input.value,'Unsaved typed name');assert.ok(panelWrites>3);assert.ok(navRenders>1);assert.equal(phoneWrites,phoneInitialWrites,'notification changes do not rebuild phone controls');
- IOStore.user={uid:'field',role:'supervisor'};const field=IO.views.settings.render();assert.match(field,/This phone/);assert.doesNotMatch(field,/iohs-notification-panel|iohs-push-panel|<b>People<\/b>|<b>Backup<\/b>/);
+ assert.equal(writes,1);assert.equal(input.value,'Unsaved typed name');assert.ok(panelWrites>3);assert.ok(navRenders>1);assert.equal(phoneWrites,0,'dashboard actions do not rebuild phone controls');
+ IO.go('settings',{}, {root:true});assert.equal(writes,2);assert.doesNotMatch(screen,/iohs-notification-panel/);assert.match(phoneHtml,/Phone &amp; desktop alerts/);
+ const phoneInitialWrites=phoneWrites;IO.render(false);assert.equal(writes,2);assert.equal(input.value,'Unsaved typed name');
+ // A delivered-notification click must route the owner to the dashboard.
+ swEvents.message({data:{type:'iohs-open-alerts'}});assert.equal(IO.state.view,'overview');assert.equal(writes,3);assert.equal(phoneWrites,phoneInitialWrites);
+ assert.match(panelHtml,/All alerts \(1\)/);
+ IOStore.user={uid:'field',role:'supervisor'};const field=IO.views.settings.render();assert.match(IO.views.overview.render(),/access required/);assert.match(field,/This phone/);assert.doesNotMatch(field,/iohs-notification-panel|iohs-push-panel|<b>People<\/b>|<b>Backup<\/b>/);
 });
 
+
+test('overview displays five recent alerts initially, loads more on demand and routes its unread badge to Overview',async()=>{
+ const events=Array.from({length:7},(_,i)=>({eventId:'item-'+i,title:'Photo uploaded',at:Date.now()-1000-i}));
+ const persisted=B.mutate(null,'merge',events);
+ const IO={esc:String,actions:{},views:{overview:{nav:'overview'}},state:{view:'overview',stack:[]},role:()=> 'owner',render(){},toast(){}};
+ const nav={innerHTML:''},view={dataset:{}},app={classList:{toggle(){}}},sync={};
+ const nodes={nav,view,app,sync};
+ const root={IO,IO_CONFIG:{activityPushEnabled:true},IOBadge:{...B,update:async(a,p,prior)=>B.mutate(persisted,a,p,prior),badge:async()=>true},addEventListener(){},location:{href:'https://example.test/inside-out-qc/'}};
+ const IOStore={mode:'firebase',user:{uid:'owner',role:'owner'},onChange(){},jobs:()=>[],init:()=>new Promise(()=>{})};
+ const ctx={window:root,IOStore,IOJobs:{flags:()=>[]},navigator:{onLine:false},document:{getElementById:id=>nodes[id],addEventListener(){}},localStorage:{getItem:()=>null,setItem(){}},Date,Promise,Set,URL,setTimeout,clearTimeout,setInterval(){},console};
+ vm.runInNewContext(fs.readFileSync('activity-push.js','utf8'),ctx);vm.runInNewContext(fs.readFileSync('app.js','utf8'),ctx);
+ await tick();await tick();const html=root.IOPush.notificationsHtml();
+ assert.equal((html.match(/data-action="alerts-delete"/g)||[]).length,5);assert.match(html,/Show more/);
+ IO.actions['alerts-more']();assert.equal((root.IOPush.notificationsHtml().match(/data-action="alerts-delete"/g)||[]).length,7);
+ IO.renderNav();assert.match(nav.innerHTML,/data-view="overview">[\s\S]*?Overview<span class="badge">7<\/span>/);
+ assert.doesNotMatch(nav.innerHTML,/data-view="settings">[\s\S]*?Settings<span class="badge">/);
+});

@@ -20,6 +20,7 @@
     render: function () {
       if (IO.role() !== 'owner') return '<div class="empty">Project manager access required.</div>';
       var html = '<div class="workflow-header"><h2>Project overview</h2><div class="btn-row"><button class="btn primary" data-action="new-job">+ New project</button><button class="btn" data-action="nav" data-view="feed">Activity feed</button></div></div>';
+      html += root.IOPush?.notificationsHtml?.() || '';
       if (IOStore.mode === 'firebase' && !IOStore.jobsReady) return html + '<div class="empty">Loading projects…</div>';
       var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase');
       html += '<div class="workflow-metrics"><button class="card" data-action="nav" data-view="jobs"><strong>' + plan.active + '</strong><span>Active projects</span></button>' +
@@ -253,10 +254,9 @@
       function f(id, label, val, type) {
         return '<label class="f" for="set-' + id + '">' + label + '</label><input class="input" id="set-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '"/>';
       }
-      // Notification cards refresh independently of these protected input fields.
+      // Phone and desktop setup remains here; the live inbox is on Overview.
       var push = owner && root.IOPush;
-      return (push ? (push.notificationsHtml ? push.notificationsHtml() : push.settingsHtml()) : '') +
-        ((owner || IOStore.mode === 'local') ? '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
+      return ((owner || IOStore.mode === 'local') ? '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
         f('ownerName', 'Owner name', s.ownerName) + f('ownerPhone', 'Owner phone', s.ownerPhone, 'tel') +
         f('fieldName', 'Field lead name', s.fieldName) + f('fieldPhone', 'Field lead phone', s.fieldPhone, 'tel') +
         (owner ? f('maxJobsPerDay', 'Calendar warning: more than this many jobs on one day', s.maxJobsPerDay || 2, 'number') : '') +
@@ -319,5 +319,6 @@
     input.click();
   };
 })(window);
+
 
 
