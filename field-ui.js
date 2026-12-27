@@ -29,7 +29,7 @@
           (row.reasons.length ? '<div class="workflow-reasons">' + row.reasons.map(function (reason) { return '<span class="pill warn">' + esc(reason) + '</span>'; }).join('') + '</div>' : '') +
           (job.dueDate ? '<div class="tiny">Target finish: ' + esc(job.dueDate) + '</div>' : '') + IO.progressHtml(job);
         if (row.punch.rows.length) {
-          html += '<div class="small muted">Punch list: ' + row.punch.open + ' open · ' + row.punch.pending + ' awaiting sync · ' + row.punch.ready + ' ready for review</div>';
+          html += '<div class="small muted">Punch list: ' + row.punch.open + ' open · ' + row.punch.pending + ' awaiting sync · ' + row.punch.ready + ' ready for review · ' + row.punch.approved + ' approved</div>';
           var correction = row.punch.rows.find(function (r) { return r.open; });
           if (correction && (!next || next.id !== correction.step.id)) html += '<div class="tip"><b>' + (correction.overdue || correction.high || correction.dueToday ? 'Priority correction' : 'Open correction') + ':</b> ' + esc(correction.step.text) + '<div><button class="btn sm" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(correction.step.id) + '">Open correction</button></div></div>';
         }
@@ -42,7 +42,7 @@
                 '<button class="btn big" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">Details</button></div>'
               : '<button class="btn big block primary" style="margin-top:10px" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(next.id) + '">Do this step</button>') + '</div>';
         } else if (row.ready) {
-          html += '<div style="margin-top:12px"><span class="pill done">QC checklist complete</span> <button class="btn sm" data-action="open-job" data-job="' + esc(job.id) + '">Review project</button></div>';
+          html += '<div style="margin-top:12px"><span class="pill done">Awaiting PM sign-off</span> <button class="btn sm" data-action="open-job" data-job="' + esc(job.id) + '">Review project</button></div>';
         } else if (!row.progress.total) {
           html += '<div class="small muted" style="margin-top:12px">Open the project to review its checklist.</div>';
         }
