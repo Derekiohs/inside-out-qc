@@ -203,12 +203,53 @@
     }).filter(function (r) { return r.job.status !== 'done' || r.stepsDone; });
   }
 
+  // Role dashboards use the same cached job data and QC rules as the existing views.
+  function workflow(jobs, now, checkAssignment) {
+    var today = dayKey(now), active = (jobs || []).filter(function (j) { return (j.status || 'active') === 'active'; });
+    var byJob = Object.create(null);
+    flags(active, now).forEach(function (f) {
+      // A daily inactivity reminder is not useful once the checklist is complete.
+      if (f.type === 'quiet') {
+        var p = progress(f.job);
+        if (p.total && p.done === p.total) return;
+      }
+      (byJob[f.job.id] || (byJob[f.job.id] = [])).push(f);
+    });
+    var rows = active.map(function (j) {
+      var p = progress(j), ns = nextSteps(j, now), future = !!(j.startDate && j.startDate > today);
+      var ready = p.total > 0 && p.done === p.total, reasons = [], rank = 4;
+      var overdue = !future && !ready && j.dueDate && j.dueDate < today;
+      var unassigned = checkAssignment && (!Array.isArray(j.assignedUids) || !j.assignedUids.length);
+      var fl = future ? [] : (byJob[j.id] || []);
+      if (overdue) { reasons.push('Past target date'); rank = 0; }
+      if (fl.some(function (f) { return f.level === 'high'; })) { reasons.push('QC flag'); rank = 0; }
+      if (unassigned) { reasons.push('No team assigned'); rank = Math.min(rank, 1); }
+      if (!p.total) { reasons.push('No checklist yet'); rank = Math.min(rank, 1); }
+      if (!future && !ready && j.dueDate === today) { reasons.push('Due today'); rank = Math.min(rank, 1); }
+      if (fl.some(function (f) { return f.level === 'medium'; })) { reasons.push('QC follow-up'); rank = Math.min(rank, 2); }
+      var attention = reasons.length > 0;
+      if (!attention) rank = ready ? 3 : ns.next ? 4 : 5;
+      return { job: j, progress: p, next: ns.next, waiting: ns.waiting, ready: ready,
+        future: future, reasons: reasons, flags: fl, attention: attention, rank: rank };
+    });
+    function compare(a, b) {
+      return a.rank - b.rank || (a.job.dueDate || '9999').localeCompare(b.job.dueDate || '9999') ||
+        (a.job.name || '').localeCompare(b.job.name || '') || String(a.job.id).localeCompare(String(b.job.id));
+    }
+    var current = rows.filter(function (r) { return !r.future; }).sort(compare);
+    var upcoming = rows.filter(function (r) { return r.future; }).sort(function (a, b) { return a.job.startDate.localeCompare(b.job.startDate) || compare(a, b); });
+    return { active: rows.length, current: current, upcoming: upcoming,
+      attention: rows.filter(function (r) { return r.attention; }).sort(compare),
+      ready: current.filter(function (r) { return r.ready; }) };
+  }
+
   var api = {
     dayKey: dayKey, stepState: stepState, isDone: isDone, pairStage: pairStage, isStale: isStale,
     applyProof: applyProof, applyCheck: applyCheck, progress: progress, nextSteps: nextSteps,
     skippedSteps: skippedSteps, lastActivity: lastActivity, feed: feed, flags: flags,
-    daySummary: daySummary, HOUR: HOUR, STALE_MS: STALE_MS
+    daySummary: daySummary, workflow: workflow, HOUR: HOUR, STALE_MS: STALE_MS
   };
   root.IOJobs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
+
