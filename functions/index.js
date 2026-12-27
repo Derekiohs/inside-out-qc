@@ -5,7 +5,7 @@ const {getMessaging}=require('firebase-admin/messaging');
 const {getStorage}=require('firebase-admin/storage');
 const {onObjectFinalized}=require('firebase-functions/v2/storage');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
-const {onDocumentCreated}=require('firebase-functions/v2/firestore');
+const {onDocumentCreated,onDocumentWritten}=require('firebase-functions/v2/firestore');
 const {onSchedule}=require('firebase-functions/v2/scheduler');
 const {createHash,randomUUID}=require('node:crypto');
 const M=require('./activity-model');
@@ -40,16 +40,18 @@ function closeState(tx,ref,state,at,ms,reason){
   event(tx,'end_'+state.sessionId,'ended',state.uid,state.name,at,
     state.name+' ended an app session ('+M.duration(ms)+').',ms);
 }
-exports.activityPulse=onCall({region:REGION,minInstances:0,maxInstances:2,timeoutSeconds:20},async req=>{
+async function pulse(req,signal){
   const uid=req.auth?.uid;if(!uid)throw new HttpsError('unauthenticated','Sign in first.');
   const clientId=client(req),ref=coll('activity').doc(uid);
   return db.runTransaction(async tx=>{
+    if(signal&&!await currentSignal(tx,uid,signal))return {active:false};
     // Read membership in the transaction so revocation cannot race a write.
     const [membership,snap,config]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref),tx.get(coll('activityConfig').doc('main'))]);
     const authorized=membership.data();
     if(authorized?.active!==true||!['field','supervisor'].includes(authorized.role))throw new HttpsError('permission-denied','Staff access revoked.');
     if(config.data()?.trackingEnabled!==true)throw new HttpsError('failed-precondition','Activity tracking is not enabled.');
-    const name=M.safeName(authorized),old=snap.data(),now=Date.now();
+    const name=M.safeName(authorized),old=snap.data(),now=signal?signal.createdAt.toMillis():Date.now();
+    if(signal&&old?.lastSeenAt>=now)return {active:!!old.active};
     if(old?.active&&now-old.lastSeenAt<=M.STALE_MS){
       if(now-old.lastSeenAt<M.MIN_HEARTBEAT_MS)return {active:true,sessionId:old.sessionId};
       const delta=M.credit(old.lastSeenAt,now),total=old.activeMs+delta;
@@ -68,24 +70,42 @@ exports.activityPulse=onCall({region:REGION,minInstances:0,maxInstances:2,timeou
     tx.set(coll('activityDaily').doc(M.dayKey(now)+'_'+uid),{uid,name,day:M.dayKey(now),activeMs:FieldValue.increment(0),sessions:FieldValue.increment(1)},{merge:true});
     return {active:true,sessionId};
   });
-});
-exports.activityStop=onCall({region:REGION,minInstances:0,maxInstances:2,timeoutSeconds:20},async req=>{
+}
+exports.activityPulse=onCall({region:REGION,minInstances:0,maxInstances:2,timeoutSeconds:20},req=>pulse(req));
+async function stop(req,signal){
   const uid=req.auth?.uid;if(!uid)throw new HttpsError('unauthenticated','Sign in first.');
   const clientId=client(req),ref=coll('activity').doc(uid);
   const reason=['hidden','idle','logout','closed'].includes(req.data?.reason)?req.data.reason:'closed';
   return db.runTransaction(async tx=>{
+    if(signal&&!await currentSignal(tx,uid,signal))return {active:false};
     const [membership,snap]=await Promise.all([tx.get(coll('staff').doc(uid)),tx.get(ref)]);
     if(membership.data()?.active!==true||!['field','supervisor'].includes(membership.data()?.role))throw new HttpsError('permission-denied','Staff access revoked.');
-    const state=snap.data(),now=Date.now();
-    if(!state?.active||state.clientId!==clientId)return {active:false};
+    const state=snap.data(),now=signal?signal.createdAt.toMillis():Date.now();
+    if(!state?.active||state.clientId!==clientId||(signal&&state.lastSeenAt>now))return {active:false};
     const delta=M.credit(state.lastSeenAt,now),end=now-state.lastSeenAt>M.STALE_MS?state.lastSeenAt:now;
     addCredit(tx,uid,state.name,end,delta);
     closeState(tx,ref,state,end,state.activeMs+delta,reason);
     return {active:false};
   });
+}
+exports.activityStop=onCall({region:REGION,minInstances:0,maxInstances:2,timeoutSeconds:20},req=>stop(req));
+// One authenticated signal document per employee; server verifies current signal
+// in the same transaction as activity state. Delayed/duplicate events cannot reopen sessions.
+async function currentSignal(tx,uid,signal){
+  const latest=(await tx.get(coll('activitySignals').doc(uid))).data();
+  const at=signal.createdAt?.toMillis?.();
+  return Number.isFinite(at)&&Date.now()-at<=M.STALE_MS&&latest?.createdAt?.toMillis?.()===at
+    && latest.action===signal.action&&latest.clientId===signal.clientId;
+}
+exports.activitySignal=onDocumentWritten({document:'activitySignals/{uid}',region:REGION,minInstances:0,maxInstances:2,timeoutSeconds:30},async e=>{
+  const signal=e.data?.after?.data(),uid=e.params.uid;
+  if(!signal||!['pulse','stop'].includes(signal.action))return;
+  const req={auth:{uid},data:{clientId:signal.clientId,reason:signal.reason}};
+  try{await (signal.action==='pulse'?pulse:stop)(req,signal);}
+  catch(err){if(!['permission-denied','failed-precondition','invalid-argument'].includes(err?.code))throw err;}
 });
 // A closed browser cannot reliably send a final request. Expire stale heartbeats.
-exports.activityExpire=onSchedule({schedule:'* * * * *',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async()=>{
+exports.activityExpire=onSchedule({schedule:'*/5 * * * *',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async()=>{
   const stale=await coll('activity').where('active','==',true).get();
   for(const doc of stale.docs){
     const observed=doc.data();
@@ -97,6 +117,7 @@ exports.activityExpire=onSchedule({schedule:'* * * * *',timeZone:M.ZONE,region:R
   }
 });
 async function report(type,days){
+  if((await coll('activityConfig').doc('main').get()).data()?.trackingEnabled!==true)return;
   const id=type+'_'+days[0],ref=coll('activityEvents').doc(id),rows=new Map();
   const snaps=await Promise.all(days.map(day=>coll('activityDaily').where('day','==',day).get()));
   for(const snap of snaps)for(const doc of snap.docs){
@@ -235,3 +256,4 @@ exports.activityNotify=onDocumentCreated({document:'activityEvents/{eventId}',re
       return result.failureCount?(result.successCount?'partial failure':'failed'):'sent';
   });
 });
+
