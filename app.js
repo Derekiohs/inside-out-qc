@@ -17,7 +17,7 @@
       { view: 'team', icon: '&#128101;', label: 'Team' },
       { view: 'calendar', icon: '&#128197;', label: 'Calendar' },
       { view: 'templates', icon: '&#9776;', label: 'Templates' },
-      { view: 'settings', icon: '&#9881;', label: 'Settings' }
+      { view: 'settings', icon: '&#9881;', label: 'Settings', badge: function () { return root.IOPush?.unread?.()||0; } }
     ]
   };
 
@@ -156,3 +156,4 @@
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 })(window);
+
