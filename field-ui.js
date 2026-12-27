@@ -8,7 +8,7 @@
     title: 'Today',
     nav: 'today',
     render: function () {
-      var now = Date.now(), plan = IOJobs.workflow(IOStore.jobs(), now, false);
+      var now = Date.now(), plan = IOJobs.workflow(IOStore.jobs(), now, false, IOStore.mode === 'firebase');
       var current = plan.current, upcoming = plan.upcoming;
       var nm = IOStore.mode === 'firebase' ? (IOStore.user && IOStore.user.name) : IOStore.settings().fieldName;
       var hr = new Date().getHours();
@@ -28,6 +28,11 @@
           '</div><button class="btn sm" data-action="open-job" data-job="' + esc(job.id) + '">All steps</button></div>' +
           (row.reasons.length ? '<div class="workflow-reasons">' + row.reasons.map(function (reason) { return '<span class="pill warn">' + esc(reason) + '</span>'; }).join('') + '</div>' : '') +
           (job.dueDate ? '<div class="tiny">Target finish: ' + esc(job.dueDate) + '</div>' : '') + IO.progressHtml(job);
+        if (row.punch.rows.length) {
+          html += '<div class="small muted">Punch list: ' + row.punch.open + ' open · ' + row.punch.pending + ' awaiting sync · ' + row.punch.ready + ' ready for review</div>';
+          var correction = row.punch.rows.find(function (r) { return r.open; });
+          if (correction && (!next || next.id !== correction.step.id)) html += '<div class="tip"><b>' + (correction.overdue || correction.high || correction.dueToday ? 'Priority correction' : 'Open correction') + ':</b> ' + esc(correction.step.text) + '<div><button class="btn sm" data-action="open-step" data-job="' + esc(job.id) + '" data-step="' + esc(correction.step.id) + '">Open correction</button></div></div>';
+        }
         if (next) {
           html += '<div style="margin-top:12px"><div class="label">Next · ' + esc(next.phase) + '</div>' +
             '<div class="step-text">' + esc(next.text) + '</div>' + IO.proofPill(next) +
@@ -57,4 +62,5 @@
     }
   };
 })(window);
+
 
