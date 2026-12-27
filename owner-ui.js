@@ -253,20 +253,23 @@
       function f(id, label, val, type) {
         return '<label class="f" for="set-' + id + '">' + label + '</label><input class="input" id="set-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '"/>';
       }
-      return ((owner || IOStore.mode === 'local') ? '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
+      // Notification cards refresh independently of these protected input fields.
+      var push = owner && root.IOPush;
+      return (push ? (push.notificationsHtml ? push.notificationsHtml() : push.settingsHtml()) : '') +
+        ((owner || IOStore.mode === 'local') ? '<div class="card"><b>People</b><div class="small muted">Names show on photos and check-offs. Phone numbers power the Call and Text buttons.</div>' +
         f('ownerName', 'Owner name', s.ownerName) + f('ownerPhone', 'Owner phone', s.ownerPhone, 'tel') +
         f('fieldName', 'Field lead name', s.fieldName) + f('fieldPhone', 'Field lead phone', s.fieldPhone, 'tel') +
         (owner ? f('maxJobsPerDay', 'Calendar warning: more than this many jobs on one day', s.maxJobsPerDay || 2, 'number') : '') +
         '<button class="btn navy block" style="margin-top:14px" data-action="save-settings">Save</button></div>' : '') +
+        (owner && IOStore.mode === 'local' ? IO.loginsCardHtml() : '') +
+        (push && push.phoneAlertsHtml ? push.phoneAlertsHtml() : '') +
+        (owner ? '<div class="card"><b>Backup</b><div class="small muted">Download every job, template edit and setting as a file, or load one back in.</div>' +
+          '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="export">Download backup</button><button class="btn" data-action="import">Load backup</button></div></div>' : '') +
         '<div class="card"><b>This phone</b><dl class="kv" style="margin-top:8px">' +
         '<dt>Signed in as</dt><dd>' + esc(owner ? 'Owner / Project Manager' : IO.role() === 'supervisor' ? 'Field Supervisor' : 'Field employee') + (u.email ? ' (' + esc(u.email) + ')' : '') + '</dd>' +
         '<dt>Data</dt><dd>' + (IOStore.mode === 'firebase' ? 'Shared (Firebase), syncs live' : 'Local only: this device. See README to share between phones.') + '</dd>' +
         '<dt>Uploads waiting</dt><dd>' + IOStore.pending + '</dd></dl>' +
         '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="sign-out">Log out</button></div></div>' +
-        (owner && root.IOPush ? root.IOPush.settingsHtml() : '') +
-        (owner && IOStore.mode === 'local' ? IO.loginsCardHtml() : '') +
-        (owner ? '<div class="card"><b>Backup</b><div class="small muted">Download every job, template edit and setting as a file, or load one back in.</div>' +
-          '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="export">Download backup</button><button class="btn" data-action="import">Load backup</button></div></div>' : '') +
         '<div style="text-align:center;margin-top:20px"><img src="logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC v1</p></div>';
     }
   };
@@ -316,4 +319,5 @@
     input.click();
   };
 })(window);
+
 

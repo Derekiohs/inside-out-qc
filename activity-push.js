@@ -2,7 +2,7 @@
 (function(root){
   'use strict';
   var IO=root.IO,enabled=root.IO_CONFIG&&root.IO_CONFIG.activityPushEnabled===true;
-  var api=root.IOPush={settingsHtml:function(){return '';},unread:function(){return 0;}};if(!enabled)return;
+  var api=root.IOPush={settingsHtml:function(){return '';},notificationsHtml:function(){return '';},phoneAlertsHtml:function(){return '';},unread:function(){return 0;}};if(!enabled)return;
   var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]},inboxReg=null,lastInboxSync=0,inboxPending=null,inboxStatus='',badgeStatus='',readBusy=false,badgeQueue=Promise.resolve(),ownerEpoch=0,alertFilter='unread',alertLimit=25,holdTap=false,holdTimer;
   function uid(){return IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='owner'?IOStore.user.uid:'';}
   function marker(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
@@ -16,16 +16,17 @@
     // The Settings view is a protected form: IO.render(false) intentionally
     // skips it. Update only our independent panel and keep unsaved inputs.
     if(IO.state.view==='settings'&&!holdTap){
-      var panel=document.getElementById?.('iohs-push-panel');
-      if(panel){
-        var html=settingsBody();
-        if(panel._ioPushHtml!==html){panel._ioPushHtml=html;panel.innerHTML=html;}
+      function updatePanel(id,html){
+        var panel=document.getElementById?.(id);
+        if(panel&&panel._ioPushHtml!==html){panel._ioPushHtml=html;panel.innerHTML=html;}
       }
+      updatePanel('iohs-notification-panel',alertsHtml());
+      updatePanel('iohs-push-panel',phoneAlertsBody());
     }
     if(IO.renderNav)IO.renderNav();
   }
   function holdControl(e){
-    if(e.target?.closest?.('#iohs-push-panel button')){clearTimeout(holdTimer);holdTap=true;holdTimer=setTimeout(releaseControl,1500);}
+    if(e.target?.closest?.('#iohs-notification-panel button, #iohs-push-panel button')){clearTimeout(holdTimer);holdTap=true;holdTimer=setTimeout(releaseControl,1500);}
   }
   function releaseControl(){
     if(!holdTap)return;clearTimeout(holdTimer);
@@ -216,12 +217,15 @@
     syncBadge('add',payload.data);
     reg.showNotification(String(payload.data.title||'IOHS activity').slice(0,100),{body:payload.data.title==='TEST: Photo uploaded'?'Synthetic sample received. No client project was changed.':payload.data.title==='Photo uploaded'?'Open Inside Out QC to view the project photo.':'Open Inside Out QC to view employee activity.',icon:new URL('./icon-192.png',root.location.href).href,tag:'io-activity-'+String(payload.data.eventId||'alert').slice(0,120),data:{activity:true,eventId:String(payload.data.eventId||''),at:Date.now()}}).catch(function(){});
   });}
-  function settingsBody(){
+  function phoneAlertsBody(){
     if(!uid())return '';var registered=marker()?.uid===uid(),active=registered&&root.Notification?.permission==='granted';
     var help=appleMobile()&&!installed()?'On iPhone or iPad, add Inside Out QC to your Home Screen, open it from there, then enable alerts.':!capable()?'Alerts require a supported browser, HTTPS and notification permission.':'Receive employee activity alerts on this device over Wi-Fi or mobile data.';
-    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>'+alertsHtml();
+    return '<div class="card"><b>Phone &amp; desktop alerts</b><p class="small muted">'+IO.esc(help)+'</p><div class="small" role="status">'+IO.esc(status||(active?'Enabled on this device (last registration confirmed)':'Not enabled on this device'))+'</div><div class="btn-row" style="margin-top:10px"><button class="btn" data-action="push-enable"'+(busy||!capable()||(appleMobile()&&!installed())?' disabled':'')+'>'+(active?'Refresh alerts':'Enable alerts')+'</button>'+(active?'<button class="btn" data-action="push-test-photo"'+(busy?' disabled':'')+'>Send test photo alert</button>':'')+(registered?'<button class="btn" data-action="push-disable"'+(busy?' disabled':'')+'>Disable alerts</button>':'')+'</div></div>';
   }
-  api.settingsHtml=function(){return uid()?'<div id="iohs-push-panel">'+settingsBody()+'</div>':'';};
+  api.notificationsHtml=function(){return uid()?'<div id="iohs-notification-panel">'+alertsHtml()+'</div>':'';};
+  api.phoneAlertsHtml=function(){return uid()?'<div id="iohs-push-panel">'+phoneAlertsBody()+'</div>':'';};
+  // Compatibility with older cached Settings layouts.
+  api.settingsHtml=function(){return api.notificationsHtml()+api.phoneAlertsHtml();};
   IO.actions['push-enable']=async function(){
     var user=uid();if(!user||busy||!capable()||(appleMobile()&&!installed()))return;busy=true;status='Setting up alerts…';
     try{
@@ -256,6 +260,7 @@
   }
   IOStore.onChange(changed);changed();
 })(window);
+
 
 
 

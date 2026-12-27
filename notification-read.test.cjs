@@ -94,14 +94,17 @@ test('notification touch handlers hold the actual settings renderer until the ta
 test('actual protected Settings form: All alerts opens, mark read and delete update the mounted panel without replacing typed fields',async()=>{
  // Use the production router, notification script and Settings view together.
  // The real Settings form intentionally ignores non-forced whole-view renders.
- let writes=0,panelWrites=0,screen='',panelHtml='',change,navRenders=0;
+ let writes=0,panelWrites=0,phoneWrites=0,screen='',panelHtml='',phoneHtml='',change,navRenders=0;
  const panel={set innerHTML(v){panelWrites++;panelHtml=v;},get innerHTML(){return panelHtml;}};
+ const phone={set innerHTML(v){phoneWrites++;phoneHtml=v;},get innerHTML(){return phoneHtml;}};
  const view={set innerHTML(v){writes++;screen=v;
-   const start=v.indexOf('<div id="iohs-push-panel">'),end=v.indexOf('<div class="card"><b>Backup',start);
-   assert.ok(start>=0);panelHtml=v.slice(start+'<div id="iohs-push-panel">'.length,end-6);delete panel._ioPushHtml;
+   const n=v.indexOf('<div id="iohs-notification-panel">'),people=v.indexOf('<div class="card"><b>People'),p=v.indexOf('<div id="iohs-push-panel">'),backup=v.indexOf('<div class="card"><b>Backup'),device=v.indexOf('<div class="card"><b>This phone');
+   assert.ok(n>=0&&n<people&&people<p&&p<backup&&backup<device,'exact requested card order');
+   panelHtml=v.slice(n+'<div id="iohs-notification-panel">'.length,people-6);delete panel._ioPushHtml;
+   phoneHtml=v.slice(p+'<div id="iohs-push-panel">'.length,backup-6);delete phone._ioPushHtml;
  },get innerHTML(){return screen;}};
  const input={value:'Unsaved typed name'};
- const elements={view,title:{},back:{},topbar:{},'iohs-push-panel':panel,'set-ownerName':input,toast:{}};
+ const elements={view,title:{},back:{},topbar:{},'iohs-notification-panel':panel,'iohs-push-panel':phone,'set-ownerName':input,toast:{}};
  const document={getElementById:id=>elements[id],addEventListener(){}};
  const eventTime=Date.now()-1000;
  let persisted=B.mutate(null,'merge',[{eventId:'a',title:'Photo uploaded',at:eventTime},{eventId:'b',title:'Employee active',at:eventTime}]);
@@ -116,6 +119,7 @@ test('actual protected Settings form: All alerts opens, mark read and delete upd
  IO.go('settings',{}, {root:true});await tick();await tick();
  assert.equal(IO.views.settings.form,true);assert.equal(writes,1);
  assert.match(panelHtml,/All alerts \(2\)/);assert.equal(window.IOPush.unread(),2);
+ assert.match(phoneHtml,/Phone &amp; desktop alerts/);assert.doesNotMatch(phoneHtml,/All alerts/);assert.doesNotMatch(panelHtml,/Phone &amp; desktop alerts/);const phoneInitialWrites=phoneWrites;
  IO.actions['alerts-filter']({getAttribute:()=> 'all'});
  assert.match(panelHtml,/data-filter="all" aria-pressed="true"/);
  assert.match(panelHtml,/data-id="a"/);
@@ -125,5 +129,7 @@ test('actual protected Settings form: All alerts opens, mark read and delete upd
  await IO.actions['alerts-delete']({getAttribute:()=> 'a'});
  assert.doesNotMatch(panelHtml,/data-id="a"/);assert.match(panelHtml,/All alerts \(1\)/);
  await IO.actions['alerts-refresh']();assert.doesNotMatch(panelHtml,/data-id="a"/);
- assert.equal(writes,1);assert.equal(input.value,'Unsaved typed name');assert.ok(panelWrites>3);assert.ok(navRenders>1);
+ assert.equal(writes,1);assert.equal(input.value,'Unsaved typed name');assert.ok(panelWrites>3);assert.ok(navRenders>1);assert.equal(phoneWrites,phoneInitialWrites,'notification changes do not rebuild phone controls');
+ IOStore.user={uid:'field',role:'supervisor'};const field=IO.views.settings.render();assert.match(field,/This phone/);assert.doesNotMatch(field,/iohs-notification-panel|iohs-push-panel|<b>People<\/b>|<b>Backup<\/b>/);
 });
+
