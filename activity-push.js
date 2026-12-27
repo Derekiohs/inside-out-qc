@@ -3,14 +3,28 @@
   'use strict';
   var IO=root.IO,enabled=root.IO_CONFIG&&root.IO_CONFIG.activityPushEnabled===true;
   var api=root.IOPush={settingsHtml:function(){return '';},unread:function(){return 0;}};if(!enabled)return;
-  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]},inboxReg=null,lastInboxSync=0,inboxPending=null,inboxStatus='',badgeStatus='',readBusy=false,badgeQueue=Promise.resolve(),ownerEpoch=0;
+  var SDK='https://www.gstatic.com/firebasejs/10.12.0/',KEY='iohs_push_owner_v1',sdk=null,loading=null,unsubscribe=null,busy=false,status='',lastOwner='',inbox={items:[]},inboxReg=null,lastInboxSync=0,inboxPending=null,inboxStatus='',badgeStatus='',readBusy=false,badgeQueue=Promise.resolve(),ownerEpoch=0,alertFilter='unread',alertLimit=25,holdTap=false,holdTimer;
   function uid(){return IOStore.mode==='firebase'&&IOStore.user&&IOStore.user.role==='owner'?IOStore.user.uid:'';}
   function marker(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
   function save(value){try{if(value)localStorage.setItem(KEY,JSON.stringify(value));else localStorage.removeItem(KEY);}catch(e){}}
   function capable(){return !!(root.isSecureContext&&root.Notification&&navigator.serviceWorker&&root.PushManager);}
   function installed(){return !!(navigator.standalone||(root.matchMedia&&root.matchMedia('(display-mode: standalone)').matches));}
   function appleMobile(){return /iPhone|iPad|iPod/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);}
-  function refresh(){if(uid()&&IO.state.view==='settings')IO.render(false);else if(uid()&&IO.renderNav)IO.renderNav();}
+  api.deferRender=function(){return holdTap;};
+  function refresh(){if(uid()&&IO.state.view==='settings'){if(!holdTap)IO.render(false);}else if(uid()&&IO.renderNav)IO.renderNav();}
+  function holdControl(e){
+    if(e.target?.closest?.('#iohs-notifications button')){clearTimeout(holdTimer);holdTap=true;holdTimer=setTimeout(releaseControl,1500);}
+  }
+  function releaseControl(){
+    if(!holdTap)return;clearTimeout(holdTimer);
+    holdTimer=setTimeout(function(){holdTap=false;refresh();},100);
+  }
+  document.addEventListener('pointerdown',holdControl,true);
+  document.addEventListener('pointerup',releaseControl,true);
+  document.addEventListener('pointercancel',releaseControl,true);
+  document.addEventListener('touchstart',holdControl,{capture:true,passive:true});
+  document.addEventListener('touchend',releaseControl,{capture:true,passive:true});
+  document.addEventListener('touchcancel',releaseControl,{capture:true,passive:true});
   api.unread=function(){return uid()&&root.IOBadge?root.IOBadge.count(inbox):0;};
   function inboxKey(user){return 'iohs_alert_mirror_v2_'+user;}
   function mirror(user){try{return JSON.parse(localStorage.getItem(inboxKey(user))||'null');}catch(e){return null;}}
@@ -27,6 +41,9 @@
       catch(e){stored=false;s=root.IOBadge.mutate(prior,action,payload);}
       if(uid()!==user||epoch!==ownerEpoch)return false;
       inbox=action==='reset'?s:root.IOBadge.mutate(s,'readState',null,inbox);
+      // Preserve only the owner-local acknowledgement metadata when alerts are
+      // disabled. Do not keep another owner's notification contents in memory.
+      if(action==='reset'&&user){var metadata=mirror(user);inbox=root.IOBadge.mutate(inbox,'readState',null,{items:[],deleted:metadata?.deleted||[],readThrough:metadata?.readThrough||0});}
       var mirrored=saveMirror(user,inbox);refresh();
       var supported=await inboxDeadline(root.IOBadge.badge(api.unread()),2500).catch(function(){return false;});
       if(uid()===user&&epoch===ownerEpoch){badgeStatus=supported?'':'Home Screen badges may be disabled or unavailable on this device.';refresh();}
@@ -80,38 +97,62 @@
   }
   function alertsHtml(){
     if(!uid())return '';
-    var n=api.unread(),items=inbox.items.slice(0,25);
-    return '<div class="card"><div class="spread"><b>Notifications'+(n?' ('+n+' unread)':'')+'</b><button class="btn sm" data-action="alerts-read"'+(readBusy?' disabled aria-busy="true"':!n?' disabled':'')+'>'+(readBusy?'Marking…':n?'Mark all read':'All read')+'</button></div>'+
-      '<p class="small muted">Recent activity alerts. Unread count is specific to this device.</p><div class="spread small"><span role="status" aria-live="polite">'+IO.esc(inboxPending?'Refreshing inbox…':inboxStatus||'')+'</span><button class="btn sm" data-action="alerts-refresh"'+(inboxPending?' disabled aria-busy="true"':'')+'>'+(inboxPending?'Refreshing…':'Refresh inbox')+'</button></div>'+
+    var n=api.unread(),all=inbox.items,matching=alertFilter==='unread'?all.filter(x=>!x.read):all,items=matching.slice(0,alertLimit);
+    return '<div class="card" id="iohs-notifications"><div class="spread"><b>Notifications · '+n+' unread</b><button type="button" class="btn sm" data-action="alerts-read"'+(readBusy?' disabled aria-busy="true"':'')+'>'+(readBusy?'Marking…':'Mark all read')+'</button></div>'+
+      '<div class="alert-tabs" role="group" aria-label="Filter notifications"><button type="button" class="btn sm'+(alertFilter==='unread'?' primary':'')+'" data-action="alerts-filter" data-filter="unread" aria-pressed="'+(alertFilter==='unread')+'">Unread ('+n+')</button><button type="button" class="btn sm'+(alertFilter==='all'?' primary':'')+'" data-action="alerts-filter" data-filter="all" aria-pressed="'+(alertFilter==='all')+'">All alerts ('+all.length+')</button></div>'+
+      '<p class="small muted">Read and deleted status applies to this device. Deleted alerts stay out of your inbox.</p><div class="spread small"><span role="status" aria-live="polite">'+IO.esc(inboxPending?'Refreshing inbox…':inboxStatus||'')+'</span><button type="button" class="btn sm" data-action="alerts-refresh"'+(inboxPending?' disabled aria-busy="true"':'')+'>'+(inboxPending?'Refreshing…':'Refresh inbox')+'</button></div>'+
       (badgeStatus?'<p class="tiny muted">'+IO.esc(badgeStatus)+'</p>':'')+
-      (items.length?items.map(function(x){return '<div class="spread small" style="margin-top:10px"><span>'+(!x.read?'● ':'')+IO.esc(x.title)+'</span><span class="tiny muted">'+IO.esc(new Date(x.at).toLocaleString())+'</span></div>';}).join(''):'<p class="small muted">No alerts received yet.</p>')+'</div>';
+      (items.length?items.map(function(x){return '<div class="alert-row"><div class="alert-content"><b class="small">'+IO.esc(x.title)+'</b><span class="tiny muted">'+IO.esc(new Date(x.at).toLocaleString())+' · '+(x.read?'Read':'Unread')+'</span></div><button type="button" class="btn sm alert-delete" data-action="alerts-delete" data-id="'+IO.esc(x.id)+'" aria-label="Delete notification">Delete</button></div>';}).join(''):'<p class="small muted">'+(alertFilter==='unread'?'No unread notifications. View All alerts for read history.':'No notifications.')+'</p>')+
+      (matching.length>items.length?'<button type="button" class="btn sm block" data-action="alerts-more">Show more</button>':'')+
+      (alertFilter==='all'&&all.some(x=>x.read)?'<button type="button" class="btn sm block" data-action="alerts-delete-read">Delete all read notifications</button>':'')+'</div>';
   }
   IO.actions['alerts-refresh']=function(){return syncInbox(true);};
-  IO.actions['alerts-read']=async function(){
-    var user=uid(),epoch=ownerEpoch;if(!user||readBusy||!root.IOBadge)return;
-    var ids=inbox.items.filter(function(x){return !x.read;}).map(function(x){return x.id;});
-    if(!ids.length)return;
-    readBusy=true;
-    // Update immediately, including the mirror used when IndexedDB is blocked.
-    inbox=root.IOBadge.mutate(inbox,'readIds',ids,mirror(user));saveMirror(user,inbox);refresh();
-    try{
-      var saved=await syncBadge('readIds',ids);
-      if(uid()!==user||epoch!==ownerEpoch)return;
-      // Clear only the selected alerts; new notifications must remain unread.
+  IO.actions['alerts-filter']=function(el){
+    alertFilter=el.getAttribute('data-filter')==='all'?'all':'unread';alertLimit=25;holdTap=false;clearTimeout(holdTimer);refresh();
+  };
+  IO.actions['alerts-more']=function(){alertLimit+=25;holdTap=false;clearTimeout(holdTimer);refresh();};
+  // Local acknowledgement is applied synchronously, before any storage/OS work.
+  // Also store a cutoff so server recovery cannot resurrect older unread alerts.
+  async function changeAlerts(action,payload,success){
+    var user=uid(),epoch=ownerEpoch;if(!user||!root.IOBadge)return;
+    holdTap=false;clearTimeout(holdTimer);
+    inbox=root.IOBadge.mutate(inbox,action,payload,mirror(user));
+    var mirrored=saveMirror(user,inbox);refresh();
+    var selected=new Set(action==='readThrough'?payload.ids:payload),cutoff=action==='readThrough'?payload.at:0;
+    // Let the phone clear the badge and banners independently of the storage queue.
+    inboxDeadline(root.IOBadge.badge(api.unread()),2500).catch(function(){});
+    var cleanup=(async function(){
       try{
         var reg=inboxReg||await inboxDeadline(Promise.resolve(navigator.serviceWorker?.getRegistration(new URL('./activity-push/',root.location.href).href)),2500);
-        if(uid()===user&&epoch===ownerEpoch&&reg){
-          var selected=new Set(ids);
-          reg.active?.postMessage({type:'iohs-mark-read-items',ids:ids});
-          for(var n of await inboxDeadline(reg.getNotifications(),2500)){
-            if(uid()!==user||epoch!==ownerEpoch)break;
-            var item=root.IOBadge.notificationEvent(n);if(item&&selected.has(item.eventId))n.close();
-          }
+        if(uid()!==user||epoch!==ownerEpoch||!reg)return;
+        reg.active?.postMessage({type:'iohs-inbox-change',action:action,payload:payload});
+        for(var n of await inboxDeadline(reg.getNotifications(),2500)){
+          if(uid()!==user||epoch!==ownerEpoch)break;
+          var item=root.IOBadge.notificationEvent(n);if(item&&(selected.has(item.eventId)||(cutoff&&item.at<=cutoff)))n.close();
         }
       }catch(e){}
-      if(uid()===user&&epoch===ownerEpoch)IO.toast(saved?(api.unread()?'Selected alerts marked read. New alerts remain.':'All notifications marked read.'):'Marked read for now. Device storage is unavailable.',!saved);
-    }catch(e){if(uid()===user&&epoch===ownerEpoch)IO.toast('Could not finish marking notifications read. Refresh inbox to retry.',true);}
-    finally{if(uid()===user&&epoch===ownerEpoch){readBusy=false;refresh();}}
+    })();
+    var saved=false;
+    try{saved=await syncBadge(action,payload);}catch(e){}
+    if(uid()===user&&epoch===ownerEpoch)IO.toast(saved||mirrored?success:'Changed for now; device storage is unavailable.',!(saved||mirrored));
+    await cleanup;
+  }
+  IO.actions['alerts-read']=async function(){
+    if(!uid()||readBusy||!root.IOBadge)return;
+    var epoch=ownerEpoch,ids=inbox.items.filter(x=>!x.read).map(x=>x.id);
+    // Even when the count is already zero, respond to the tap and clear stale OS badges.
+    readBusy=true;alertFilter='unread';alertLimit=25;
+    try{await changeAlerts('readThrough',{ids:ids,at:Date.now()},ids.length?'All notifications marked read.':'No unread notifications.');}
+    finally{if(epoch===ownerEpoch){readBusy=false;refresh();}}
+  };
+  IO.actions['alerts-delete']=function(el){
+    var id=el.getAttribute('data-id');
+    if(!inbox.items.some(x=>x.id===id))return;
+    return changeAlerts('deleteIds',[id],'Notification deleted.');
+  };
+  IO.actions['alerts-delete-read']=function(){
+    var ids=inbox.items.filter(x=>x.read).map(x=>x.id);
+    if(ids.length&&root.confirm('Delete '+ids.length+' read notification'+(ids.length===1?'':'s')+' from this device?'))return changeAlerts('deleteIds',ids,'Read notifications deleted.');
   };
   function openAlerts(){if(uid())IO.go('settings',{}, {root:true});}
   if(navigator.serviceWorker)navigator.serviceWorker.addEventListener('message',function(e){
@@ -149,7 +190,7 @@
     });
   }
   async function worker(){
-    var reg=await navigator.serviceWorker.register('./activity-push-sw.js?v=3',{scope:'./activity-push/',updateViaCache:'none'});if(reg.active)return reg;
+    var reg=await navigator.serviceWorker.register('./activity-push-sw.js?v=4',{scope:'./activity-push/',updateViaCache:'none'});if(reg.active)return reg;
     var w=reg.installing||reg.waiting;if(!w)throw Error('Push worker unavailable.');
     await new Promise(function(resolve,reject){
       var timer=setTimeout(function(){w.removeEventListener('statechange',change);reject(Error('Push worker setup timed out.'));},15000);
@@ -194,14 +235,15 @@
   IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
     try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'remove',m.token);await s.m.deleteToken(s.messaging);save(null);detach();await syncBadge('reset');try{inboxReg?.active?.postMessage({type:'iohs-reset-inbox'});}catch(e){}status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
   };
-  function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;ownerEpoch++;readBusy=false;status='';lastInboxSync=0;inbox={items:[]};inboxStatus='';detach();var m=marker();
-    if(m?.uid&&((previous&&previous!==user&&m.uid===previous)||(user&&m.uid!==user))){save(null);inbox={items:[]};saveMirror(m.uid,inbox);try{inboxReg?.active?.postMessage({type:'iohs-reset-inbox'});}catch(e){}syncBadge('reset');if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
+  function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;ownerEpoch++;readBusy=false;alertFilter='unread';alertLimit=25;holdTap=false;clearTimeout(holdTimer);status='';lastInboxSync=0;inbox={items:[]};inboxStatus='';detach();var m=marker();
+    if(m?.uid&&((previous&&previous!==user&&m.uid===previous)||(user&&m.uid!==user))){save(null);inbox={items:[]};var prior=mirror(m.uid);saveMirror(m.uid,{items:[],deleted:prior?.deleted||[],readThrough:prior?.readThrough||0});try{inboxReg?.active?.postMessage({type:'iohs-reset-inbox'});}catch(e){}syncBadge('reset');if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
     if(!user){if(previous)syncBadge('reset');return;}
     syncBadge('readState');syncInbox(false);
     if(user&&m?.uid===user&&root.Notification?.permission==='granted'&&capable())openSdk().then(async function(s){var reg=await worker();if(uid()===user){attach(s,reg,user);inboxReg=reg;syncBadge('readState');syncInbox(false);if(new URLSearchParams(root.location.search).get('alerts')==='1')openAlerts();}}).catch(function(){});
   }
   IOStore.onChange(changed);changed();
 })(window);
+
 
 
 
