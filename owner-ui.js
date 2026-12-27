@@ -25,15 +25,15 @@
       var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase', IOStore.mode === 'firebase');
       html += '<div class="workflow-metrics"><button class="card" data-action="nav" data-view="jobs"><strong>' + plan.active + '</strong><span>Active projects</span></button>' +
         '<div class="card"><strong>' + plan.attention.length + '</strong><span>Need attention</span></div>' +
-        '<div class="card"><strong>' + plan.ready.length + '</strong><span>QC checklists complete</span></div></div>';
+        '<div class="card"><strong>' + plan.ready.length + '</strong><span>Ready for sign-off</span></div></div>';
       function project(r) {
         var j = r.job;
         return '<div class="card workflow-project"><div class="spread"><b>' + esc(j.name) + '</b><button class="btn sm" data-action="open-job" data-job="' + esc(j.id) + '">Open project</button></div>' +
           (r.reasons.length ? '<div class="workflow-reasons">' + r.reasons.map(function (reason) { return '<span class="pill warn">' + esc(reason) + '</span>'; }).join('') + '</div>' : '') +
           (r.future ? '<div class="tiny">Starts ' + esc(j.startDate) + '</div>' : '') +
           (j.dueDate ? '<div class="tiny">Target finish: ' + esc(j.dueDate) + '</div>' : '') + IO.progressHtml(j) +
-          (r.punch.rows.length ? '<div class="small muted">Punch list: ' + r.punch.open + ' open · ' + r.punch.pending + ' awaiting sync · ' + r.punch.ready + ' ready for review</div>' : '') +
-          (r.ready ? '<div class="small"><span class="pill done">QC checklist complete</span></div>' : r.next ? '<div class="small"><b>Next QC step:</b> ' + esc(r.next.text) + '</div>' : r.waiting.length ? '<div class="small muted">Waiting for timed proof</div>' : '') + '</div>';
+          (r.punch.rows.length ? '<div class="small muted">Punch list: ' + r.punch.open + ' open · ' + r.punch.pending + ' awaiting sync · ' + r.punch.ready + ' ready for review · ' + r.punch.approved + ' approved</div>' : '') +
+          (r.ready ? '<div class="small"><span class="pill done">Ready for sign-off</span></div>' : r.next ? '<div class="small"><b>Next QC step:</b> ' + esc(r.next.text) + '</div>' : r.waiting.length ? '<div class="small muted">Waiting for timed proof</div>' : '') + '</div>';
       }
       function section(label, rows, empty) {
         return '<h3>' + label + '</h3>' + (rows.length ? '<div class="workflow-projects">' + rows.map(project).join('') + '</div>' : '<div class="card small muted">' + empty + '</div>');
@@ -44,7 +44,7 @@
         return '<div class="card"><b>' + esc(r.item.step.text) + '</b><div class="small muted">' + esc(r.job.name) + ' · ' + esc(r.item.meta.location) + '</div><button class="btn sm" style="margin-top:8px" data-action="open-step" data-job="' + esc(r.job.id) + '" data-step="' + esc(r.item.step.id) + '">Review photo</button></div>';
       }).join('') + '</div>' + (review.length > 5 ? '<button class="btn block" data-action="nav" data-view="jobs">See all projects</button>' : '');
       html += section('Needs attention', plan.attention, 'No projects flagged for attention.') +
-        section('QC checklist complete', plan.ready.filter(function (r) { return !r.attention; }), 'No completed checklists without outstanding flags.') +
+        section('Ready for sign-off', plan.ready.filter(function (r) { return !r.attention; }), 'No projects ready for sign-off.') +
         section('In progress', plan.current.filter(function (r) { return !r.attention && !r.ready; }), 'No other current projects.') +
         section('Upcoming', plan.upcoming.filter(function (r) { return !r.attention; }), 'No other upcoming projects.') +
         '<div class="btn-row workflow-links"><button class="btn" data-action="nav" data-view="team">Team & assignments</button><button class="btn" data-action="nav" data-view="flags">QC flags</button><button class="btn" data-action="nav" data-view="calendar">Calendar</button></div>';
@@ -131,7 +131,7 @@
       var tab = p.tab || 'active';
       var jobs = IOStore.jobs().filter(function (j) { return (j.status || 'active') === tab; });
       var html = (IO.canManageJobs() ? '<button class="btn primary block" data-action="new-job" style="margin-bottom:12px">+ New job</button>' : '') +
-        '<div class="seg">' + ['active', 'paused', 'done'].map(function (t) {
+        '<div class="seg">' + ['active', 'paused'].map(function (t) {
           return '<button class="' + (t === tab ? 'active' : '') + '" data-action="jobs-tab" data-tab="' + t + '">' + { active: 'Active', paused: 'Paused', done: 'Finished' }[t] + '</button>';
         }).join('') + '</div>';
       if (!jobs.length) return html + '<div class="empty">No ' + { active: 'active', paused: 'paused', done: 'finished' }[tab] + ' jobs.</div>';
@@ -156,6 +156,7 @@
       if (!IO.canManageJobs()) return '<div class="empty">Not authorized to manage projects.</div>';
       var j = p.id ? IOStore.job(p.id) : {};
       if (p.id && !j) return '<div class="empty">Job not found.</div>';
+      if (j.status === 'done') return '<div class="empty">The project manager must reopen this project before editing.</div>';
       function field(id, label, val, type, ph) {
         return '<label class="f" for="jf-' + id + '">' + label + '</label><input class="input" id="jf-' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '" placeholder="' + esc(ph || '') + '"/>';
       }
@@ -167,7 +168,7 @@
         '<div class="row" style="gap:10px"><div style="flex:1">' + field('start', 'Start date', j.startDate || p.start || IO.today(), 'date') + '</div>' +
         '<div style="flex:1">' + field('due', 'Target finish', j.dueDate || '', 'date') + '</div></div>' +
         '<label class="f" for="jf-notes">Notes for the crew</label><textarea class="input" id="jf-notes" placeholder="Gate code, dog, where to park, selections…">' + esc(j.notes || '') + '</textarea>' +
-        (p.id ? '<label class="f" for="jf-status">Status</label><select class="input" id="jf-status">' + ['active', 'paused', 'done'].map(function (s) {
+        (p.id ? '<label class="f" for="jf-status">Status</label><select class="input" id="jf-status">' + ['active', 'paused'].map(function (s) {
           return '<option value="' + s + '"' + (j.status === s ? ' selected' : '') + '>' + { active: 'Active', paused: 'Paused', done: 'Finished' }[s] + '</option>';
         }).join('') + '</select>' : '') + '</div>';
       if (!p.id) {
