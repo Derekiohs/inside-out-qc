@@ -203,8 +203,61 @@
     }).filter(function (r) { return r.job.status !== 'done' || r.stepsDone; });
   }
 
+  // Structured deficiencies reuse existing QC steps and evidence. Legacy
+  // custom punch-list steps remain readable, without inventing approval data.
+  function isPunchStep(step) { return !!(step && step.custom && step.phase === 'Punch list'); }
+  function punchInput(data) {
+    function required(key, label, max) {
+      var value = String(data[key] || '').trim();
+      if (!value || value.length > max) throw Error(label + ' is required (up to ' + max + ' characters).');
+      return value;
+    }
+    var text = required('text', 'Deficiency', 500), location = required('location', 'Location', 120),
+      responsible = required('responsible', 'Responsible party', 120), dueDate = required('dueDate', 'Due date', 10);
+    var date = new Date(dueDate + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dueDate)
+      throw Error('Choose a valid due date.');
+    return { text: text, punch: { location: location, responsible: responsible, dueDate: dueDate, priority: data.priority === 'high' ? 'high' : 'normal' } };
+  }
+  function punchRows(job, now, remote) {
+    var today = dayKey(now);
+    return (job.steps || []).filter(isPunchStep).map(function (step) {
+      var meta = step.punch || {}, st = stepState(job, step.id), status = 'open', latest = null;
+      var structured = !!step.punch;
+      if (st.done) {
+        if (!structured) status = 'legacy';
+        else {
+          // Use the newest correction photo, not an earlier photo retained
+          // after a correction was reopened. Remote readiness requires a linked upload.
+          (st.proofs || []).forEach(function (p) {
+            if (p.type === 'photo' && (!latest || (p.at || 0) >= (latest.at || 0))) latest = p;
+          });
+          var prefix = 'jobs/' + job.id + '/' + step.id + '/';
+          if (!latest) status = 'needs-photo';
+          else if (typeof latest.path === 'string' && latest.path.indexOf(prefix) === 0 && typeof latest.url === 'string' && latest.url.length > 0) status = 'ready';
+          else if (latest.localKey) status = remote ? 'uploading' : 'local';
+          else status = 'needs-photo';
+        }
+      }
+      var open = status === 'open' || status === 'needs-photo';
+      return { step: step, meta: meta, structured: structured, status: status, latest: latest,
+        open: open, overdue: !!(open && meta.dueDate && meta.dueDate < today),
+        dueToday: !!(open && meta.dueDate === today), high: open && meta.priority === 'high' };
+    }).sort(function (a, b) {
+      function rank(r) { return r.overdue ? 0 : r.high || r.dueToday ? 1 : r.open ? 2 : r.status === 'uploading' || r.status === 'local' ? 3 : r.status === 'ready' ? 4 : 5; }
+      return rank(a) - rank(b) || (a.meta.dueDate || '9999').localeCompare(b.meta.dueDate || '9999') ||
+        String(a.step.id).localeCompare(String(b.step.id));
+    });
+  }
+  function punchSummary(job, now, remote) {
+    var rows = punchRows(job, now, remote);
+    return { rows: rows, open: rows.filter(function (r) { return r.open; }).length,
+      pending: rows.filter(function (r) { return r.status === 'uploading' || r.status === 'local'; }).length,
+      ready: rows.filter(function (r) { return r.status === 'ready'; }).length };
+  }
+
   // Role dashboards use the same cached job data and QC rules as the existing views.
-  function workflow(jobs, now, checkAssignment) {
+  function workflow(jobs, now, checkAssignment, remote) {
     var today = dayKey(now), active = (jobs || []).filter(function (j) { return (j.status || 'active') === 'active'; });
     var byJob = Object.create(null);
     flags(active, now).forEach(function (f) {
@@ -217,7 +270,8 @@
     });
     var rows = active.map(function (j) {
       var p = progress(j), ns = nextSteps(j, now), future = !!(j.startDate && j.startDate > today);
-      var ready = p.total > 0 && p.done === p.total, reasons = [], rank = 4;
+      var punch = punchSummary(j, now, remote !== false);
+      var ready = p.total > 0 && p.done === p.total && !punch.open && !punch.pending, reasons = [], rank = 4;
       var overdue = !future && !ready && j.dueDate && j.dueDate < today;
       var unassigned = checkAssignment && (!Array.isArray(j.assignedUids) || !j.assignedUids.length);
       var fl = future ? [] : (byJob[j.id] || []);
@@ -226,10 +280,12 @@
       if (unassigned) { reasons.push('No team assigned'); rank = Math.min(rank, 1); }
       if (!p.total) { reasons.push('No checklist yet'); rank = Math.min(rank, 1); }
       if (!future && !ready && j.dueDate === today) { reasons.push('Due today'); rank = Math.min(rank, 1); }
+      if (!future && punch.rows.some(function (r) { return r.overdue; })) { reasons.push('Overdue correction'); rank = 0; }
+      else if (!future && punch.rows.some(function (r) { return r.high || r.dueToday; })) { reasons.push('Priority correction'); rank = Math.min(rank, 1); }
       if (fl.some(function (f) { return f.level === 'medium'; })) { reasons.push('QC follow-up'); rank = Math.min(rank, 2); }
       var attention = reasons.length > 0;
       if (!attention) rank = ready ? 3 : ns.next ? 4 : 5;
-      return { job: j, progress: p, next: ns.next, waiting: ns.waiting, ready: ready,
+      return { job: j, progress: p, next: ns.next, waiting: ns.waiting, punch: punch, ready: ready,
         future: future, reasons: reasons, flags: fl, attention: attention, rank: rank };
     });
     function compare(a, b) {
@@ -247,9 +303,10 @@
     dayKey: dayKey, stepState: stepState, isDone: isDone, pairStage: pairStage, isStale: isStale,
     applyProof: applyProof, applyCheck: applyCheck, progress: progress, nextSteps: nextSteps,
     skippedSteps: skippedSteps, lastActivity: lastActivity, feed: feed, flags: flags,
-    daySummary: daySummary, workflow: workflow, HOUR: HOUR, STALE_MS: STALE_MS
+    daySummary: daySummary, workflow: workflow, isPunchStep: isPunchStep, punchInput: punchInput, punchRows: punchRows, punchSummary: punchSummary, HOUR: HOUR, STALE_MS: STALE_MS
   };
   root.IOJobs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
+
 
