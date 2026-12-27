@@ -115,6 +115,7 @@
 
 /* Shared touch/keyboard feedback for all enabled app actions, including icon-only controls. */
 button:not(:disabled):not([aria-disabled="true"]):active,
+a[href]:not([aria-disabled="true"]):active,
 [data-action]:not(:disabled):not([aria-disabled="true"]):active,
 .io-action-pressed:not(:disabled):not([aria-disabled="true"]) {
   outline:2px solid var(--orange);outline-offset:-2px;filter:brightness(.92)
