@@ -219,6 +219,54 @@
       throw Error('Choose a valid due date.');
     return { text: text, punch: { location: location, responsible: responsible, dueDate: dueDate, priority: data.priority === 'high' ? 'high' : 'normal' } };
   }
+  // Canonical snapshots make a review valid only for the evidence the PM saw.
+  function stable(value) {
+    if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+    if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(value[k]); }).join(',') + '}';
+    return JSON.stringify(value == null ? null : value);
+  }
+  function linkedProof(job, step, proof) {
+    var prefix = 'jobs/' + job.id + '/' + step.id + '/';
+    return !!(proof && typeof proof.path === 'string' && proof.path.indexOf(prefix) === 0 &&
+      proof.path.length > prefix.length && proof.path.slice(prefix.length).indexOf('/') === -1 && typeof proof.url === 'string' && proof.url.indexOf('https://') === 0);
+  }
+  function reviewToken(step, latest, st) {
+    return stable({step:step, proof:latest, doneAt:st.doneAt || null});
+  }
+  function correctionReview(job, stepId, now, remote, expected, decision, reason) {
+    if (job.status === 'done') throw Error('Reopen the project before reviewing corrections.');
+    var row = punchRows(job, now, remote).find(function (r) { return r.step.id === stepId; });
+    if (!row || !row.structured || row.status !== 'ready' || row.token !== expected) throw Error('Correction evidence changed or is not ready. Open the latest photo and review again.');
+    if (decision !== 'approved' && decision !== 'returned') throw Error('Invalid review decision.');
+    reason = String(reason || '').trim();
+    if (reason.length > 500 || (decision === 'returned' && !reason)) throw Error('Enter a return reason (up to 500 characters).');
+    return {decision:decision, token:row.token, photoPath:row.latest.path, reason:reason};
+  }
+  function closeoutBlockers(job, now, remote) {
+    var reasons = [], steps = job.steps || [];
+    if (!steps.length) reasons.push('Add a QC checklist.');
+    var missing = steps.filter(function (step) {
+      var st = stepState(job, step.id);
+      if (!st.done) return true;
+      if (step.proof === 'check') return false;
+      var proofs = st.proofs || [];
+      function valid(p) { return remote ? linkedProof(job, step, p) : !!(p.localKey || linkedProof(job, step, p)); }
+      if (proofs.some(function (p) { return !valid(p); })) return true;
+      if (step.proof === 'videoPair') {
+        var start = proofs.find(function(p){return p.type==='video' && p.role==='start' && valid(p);});
+        var end = proofs.find(function(p){return p.type==='video' && p.role==='end' && valid(p);});
+        return !start || !end || !Number.isFinite(start.at) || !Number.isFinite(end.at) || end.at < start.at + (step.minHours || 24) * HOUR;
+      }
+      return !proofs.some(function (p) { return p.type === step.proof && valid(p); });
+    }).length;
+    if (missing) reasons.push(missing + ' QC step' + (missing === 1 ? '' : 's') + ' incomplete or missing uploaded evidence.');
+    var unapproved = punchRows(job, now, remote).filter(function(r){return r.structured && r.status !== 'approved';}).length;
+    if (unapproved) reasons.push(unapproved + ' correction' + (unapproved === 1 ? '' : 's') + ' awaiting PM approval.');
+    return reasons;
+  }
+  function closeoutToken(job) {
+    return stable({status:job.status || 'active',steps:job.steps || [],state:job.state || {},reviews:job.qcReviews || {}});
+  }
   function punchRows(job, now, remote) {
     var today = dayKey(now);
     return (job.steps || []).filter(isPunchStep).map(function (step) {
@@ -227,20 +275,24 @@
       if (st.done) {
         if (!structured) status = 'legacy';
         else {
-          // Use the newest correction photo, not an earlier photo retained
+          // Use the last submitted correction photo, not an earlier photo retained
           // after a correction was reopened. Remote readiness requires a linked upload.
           (st.proofs || []).forEach(function (p) {
-            if (p.type === 'photo' && (!latest || (p.at || 0) >= (latest.at || 0))) latest = p;
+            if (p.type === 'photo') latest = p;
           });
-          var prefix = 'jobs/' + job.id + '/' + step.id + '/';
           if (!latest) status = 'needs-photo';
-          else if (typeof latest.path === 'string' && latest.path.indexOf(prefix) === 0 && typeof latest.url === 'string' && latest.url.length > 0) status = 'ready';
+          else if (linkedProof(job, step, latest)) status = 'ready';
           else if (latest.localKey) status = remote ? 'uploading' : 'local';
           else status = 'needs-photo';
         }
       }
-      var open = status === 'open' || status === 'needs-photo';
-      return { step: step, meta: meta, structured: structured, status: status, latest: latest,
+      var token = latest && reviewToken(step, latest, st), review = (job.qcReviews || {})[step.id];
+      if (status === 'ready' && review) {
+        if (review.decision === 'approved' && review.token === token) status = 'approved';
+        else if (review.decision === 'returned' && review.photoPath === latest.path) status = 'returned';
+      }
+      var open = status === 'open' || status === 'needs-photo' || status === 'returned';
+      return { step: step, meta: meta, structured: structured, status: status, latest: latest, token: token, review: review,
         open: open, overdue: !!(open && meta.dueDate && meta.dueDate < today),
         dueToday: !!(open && meta.dueDate === today), high: open && meta.priority === 'high' };
     }).sort(function (a, b) {
@@ -253,7 +305,7 @@
     var rows = punchRows(job, now, remote);
     return { rows: rows, open: rows.filter(function (r) { return r.open; }).length,
       pending: rows.filter(function (r) { return r.status === 'uploading' || r.status === 'local'; }).length,
-      ready: rows.filter(function (r) { return r.status === 'ready'; }).length };
+      ready: rows.filter(function (r) { return r.status === 'ready'; }).length, approved: rows.filter(function (r) { return r.status === 'approved'; }).length };
   }
 
   // Role dashboards use the same cached job data and QC rules as the existing views.
@@ -271,7 +323,8 @@
     var rows = active.map(function (j) {
       var p = progress(j), ns = nextSteps(j, now), future = !!(j.startDate && j.startDate > today);
       var punch = punchSummary(j, now, remote !== false);
-      var ready = p.total > 0 && p.done === p.total && !punch.open && !punch.pending, reasons = [], rank = 4;
+      var blockers = closeoutBlockers(j, now, remote !== false);
+      var ready = !blockers.length, reasons = [], rank = 4;
       var overdue = !future && !ready && j.dueDate && j.dueDate < today;
       var unassigned = checkAssignment && (!Array.isArray(j.assignedUids) || !j.assignedUids.length);
       var fl = future ? [] : (byJob[j.id] || []);
@@ -285,7 +338,7 @@
       if (fl.some(function (f) { return f.level === 'medium'; })) { reasons.push('QC follow-up'); rank = Math.min(rank, 2); }
       var attention = reasons.length > 0;
       if (!attention) rank = ready ? 3 : ns.next ? 4 : 5;
-      return { job: j, progress: p, next: ns.next, waiting: ns.waiting, punch: punch, ready: ready,
+      return { job: j, progress: p, next: ns.next, waiting: ns.waiting, punch: punch, ready: ready, blockers: blockers,
         future: future, reasons: reasons, flags: fl, attention: attention, rank: rank };
     });
     function compare(a, b) {
@@ -303,7 +356,7 @@
     dayKey: dayKey, stepState: stepState, isDone: isDone, pairStage: pairStage, isStale: isStale,
     applyProof: applyProof, applyCheck: applyCheck, progress: progress, nextSteps: nextSteps,
     skippedSteps: skippedSteps, lastActivity: lastActivity, feed: feed, flags: flags,
-    daySummary: daySummary, workflow: workflow, isPunchStep: isPunchStep, punchInput: punchInput, punchRows: punchRows, punchSummary: punchSummary, HOUR: HOUR, STALE_MS: STALE_MS
+    daySummary: daySummary, workflow: workflow, isPunchStep: isPunchStep, punchInput: punchInput, punchRows: punchRows, punchSummary: punchSummary, correctionReview: correctionReview, closeoutBlockers: closeoutBlockers, closeoutToken: closeoutToken, HOUR: HOUR, STALE_MS: STALE_MS
   };
   root.IOJobs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
