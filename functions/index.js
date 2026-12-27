@@ -117,12 +117,13 @@ async function report(type,days){
 // Daily snapshot at 7 PM Katy local time; weekly previous Mon–Sun at 7 AM Monday.
 exports.activityDailyReport=onSchedule({schedule:'0 19 * * *',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},()=>report('daily',[M.dayKey(Date.now())]));
 exports.activityWeeklyReport=onSchedule({schedule:'0 7 * * 1',timeZone:M.ZONE,region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},()=>report('weekly',M.weekDays(Date.now())));
-exports.activityPushConfig=onCall({region:REGION},async req=>{
+async function pushConfig(req){
   const {uid}=await role(req,'owner'),c=(await coll('activityConfig').doc('main').get()).data();
   if(c?.recipientUid!==uid||c.pushEnabled!==true||typeof c.vapidKey!=='string')throw new HttpsError('failed-precondition','Push setup is not configured.');
   return {vapidKey:c.vapidKey};
-});
-exports.activityRegisterPush=onCall({region:REGION},async req=>{
+}
+exports.activityPushConfig=onCall({region:REGION},pushConfig);
+async function registerPush(req){
   const {uid}=await role(req,'owner'),c=(await coll('activityConfig').doc('main').get()).data();
   if(c?.recipientUid!==uid||c.pushEnabled!==true)throw new HttpsError('failed-precondition','Push setup is not configured.');
   const token=req.data?.token;
@@ -130,14 +131,16 @@ exports.activityRegisterPush=onCall({region:REGION},async req=>{
   const id=createHash('sha256').update(token).digest('hex');
   await coll('activityPushTokens').doc(id).set({uid,token,updatedAt:Date.now()});
   return {ok:true};
-});
-exports.activityRemovePush=onCall({region:REGION},async req=>{
+}
+exports.activityRegisterPush=onCall({region:REGION},registerPush);
+async function removePush(req){
   const {uid}=await role(req,'owner'),token=req.data?.token;
   if(typeof token!=='string'||token.length<30||token.length>4096)throw new HttpsError('invalid-argument','Invalid push token.');
   const ref=coll('activityPushTokens').doc(createHash('sha256').update(token).digest('hex'));
   await db.runTransaction(async tx=>{const d=await tx.get(ref);if(d.data()?.uid===uid)tx.delete(ref);});
   return {ok:true};
-});
+}
+exports.activityRemovePush=onCall({region:REGION},removePush);
 
 // Successful image uploads: no polling, no additional client writes, no job details on lock screen.
 const PHOTO_BUCKET='inside-out-qc.firebasestorage.app';
@@ -155,7 +158,7 @@ exports.activityPhotoUploaded=onObjectFinalized({bucket:PHOTO_BUCKET,region:REGI
 });
 // Owner-only synthetic upload to an admin-only path, never a real project or proof.
 const TEST_PHOTO='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCACgAUADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDyyiiipAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKuaOiS63YxyIro9zGrKwyCCwyCKUnZNjSu7FOityGOMXtlY/Z4mtZ4kaSQxgsQy5dt2Mjac9Dj5frTvsVr9u3ebb/wDIN3+RsbO77LnP3duc/NnP61l7ZdulyuQwaK2LiON9McRRJG0MMbSRyQhXXO0b1cfeDFs4P97jpU+myiZNIWSC1YTagYpM20eWQeVgE7f9o/nQ6ul7f1a4cupgUVrwyRG4keZredUhOJbe0G2ElgMspVQ3p3xuqbc1u2poYbM+XbpLGRbowyzx8jcMjIY8ds0/aO9rC5TCorbsWtotLt57n7MEa6lEqtAGeRQsZ2qdp29T3HWn/YrX7du823/5Bu/yNjZ3fZc5+7tzn5s5/Wl7Wzd1/SHymDRW5KiC/vLL7PCLa3ido5BEu4bRlGLYydxx14O76VIJBJZwyG3tmkFi0wUW0Y3uJmXJwOcLzjp8vNHtdtA5Tn6KvXwElhaXTRpHNIzqwRAgZRjDYHHUsOP7tUa1i7q5LVgooopiCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACnI7xSLJG7I6EMrKcEEdCDTaKAJlvLpLc263Mqwt1jDkKfw6Uzz5t+/zX3bNm7cc7cbcfTHGPTimUUrILkrXVw8CwPPK0K/djLkqPoKak80ezZK6+W+9NrEbW45HoeBz7CmUUWQXLB1G+aVZTe3BkUEK5lbIB64OaiM8zNIxlcmUYkJY/PyDz68gH8KZRQopdB3Y4u5jEZdiiksFzwCcZOPwH5Cl8+bfv8192zZu3HO3G3H0xxj04plFOyETNeXT24t2uZWhXpGXJUfh0pq3EyNGyTSK0QxGQxBQZJ49OST+NR0UrILj5p5rmTzJ5XlfGNzsWP5mmUUU7WAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACprK2N7fW9oJEjM8qxh5DhVycZJ9OahqS2lSC5ilkhSdEcM0T52uAehxzzQBsT+GLlrn7PYiaWVTtkhuohbSI2cKMMxBLdgDk4PHFV7fw3qt1Zx3cUEfkyp5is9xGny7ym4gsCBuBGTgZx6itjTvGtvpotY49NnkS0nWaFpLwGUYIJj37P8AVnA+UAc855xWT/bv/Er+xfZ/+Yf9j37/APp58/djH/AcfjntTAbH4b1aRHZbUDy5pICrSorGRACyBSckjI4APtT5vDd6J1jtgsweGGRSzLGXaSJZNignLEbwMDJPHHOK1JfFNkypqH2Rmvxq91fxRiUhYS4iKbvl+cblPAwfl7ZpkXjWSKCGNILmPyVj2iG9aNWdYkiy4UZZSIlOMgjnnmgDDs9IvtQhaW2hDop2jMiqXbGdqgkFjjsMmpLjQdStbT7VNAqxeVHMcTIzCNwNrFQcgHcOcdTjrU+la6mnQ26yWhmks7k3Vq4l2hJCFHzDB3DKIcZHQ880k2u+d9s/0fH2rT7ey+/nb5Xk/N05z5PTtu6nHIAmpeHryw1O5s0HnJC84WXIUOsTMrNjPH3TweeRjORnPtLWa+vIbO2TzJ7iRY40yBuZjgDJ46mt7UfEMN5p2pMqhJ9RvXlWLcWMCOQ0gLYAO5kjxjsGz15y9P1e4s9V06+meS5XT5o5I4nkOAFYNtBOdo49KAHt4e1NZEQwR4YMd4njKLtxu3Nu2qRkZBIPI9RTI9D1GW6mthAqyQkB/MlRFBP3fmJAOe2Dz2qzZa6ltpP9mT2jTQO0xlKy7GYP5JGDg4IaBTnnOcYp7a/BcPcx3dg0lrMYCkUc+xk8lCiDdtOflJB4GevFAEUvh+6S3idFkkle2894ggBj/wBIaDacnJO4DoM/NjHGajXw9qkl1FbRwJJJMJCnlzxsp2Lucbg2AQOSCc9PUVetPFTWSwNBZKssFuIUJkJUYuhcqcEZ6gr198+pP4paW5jkEd1IkcFzGBc3rTMDNGYyQSAABkHGMnHJ9ACovhy98m8klaCMWtqLoHz0YSoZAnysGweSemeRjqQKda+Gr64064vCoQRwpLHGGVnk3yoijbncoO/IJGDj3oTXVGnfYntSy/2cbLcJMHP2gzh+nrgY7jPIzxatvE9tCheXShPcSW9vbyl5v3bpE8bAbNvdYlU8+/tQBXi8Lak/2pWEKvBbi4VROjecDII8KQ2CdxI47jHUgVn32nXWmypHdIql03oUkV1YZIyGUkHkEdeoNbx8XQNdpJJpjzwpaLbGOe4DF8XHngsdgGMgKRgcelZmu6wusSWjJDJEttB5I82USM37x3ySFUfx4xjtQBl0UUUgCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//9k=';
-exports.activityTestPhoto=onCall({region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:30},async req=>{
+async function testPhoto(req){
   const {uid}=await role(req,'owner'),c=(await coll('activityConfig').doc('main').get()).data();
   if(c?.recipientUid!==uid||c.pushEnabled!==true||c.photoPushEnabled!==true)throw new HttpsError('failed-precondition','Photo alerts are not configured.');
   const tokens=await coll('activityPushTokens').where('uid','==',uid).limit(1).get();
@@ -172,6 +175,34 @@ exports.activityTestPhoto=onCall({region:REGION,minInstances:0,maxInstances:1,ti
   const ref=coll('activityEvents').doc('photo_test_'+id);
   await db.runTransaction(async tx=>{if(!(await tx.get(ref)).exists)tx.create(ref,{type:'photoTest',at:now,text:'Test photo uploaded — synthetic sample only.',activeMs:0});});
   return {ok:true,eventId:'photo_test_'+id};
+}
+exports.activityTestPhoto=onCall({region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:30},testPhoto);
+
+// Authenticated Firestore request transport; no public HTTP invocation required.
+// A single owner request creates one event. Claim before processing to prevent duplicates.
+exports.activityPushRequest=onDocumentCreated({document:'activityPushRequests/{requestId}',region:REGION,minInstances:0,maxInstances:1,timeoutSeconds:60},async e=>{
+  const ref=coll('activityPushRequests').doc(e.params.requestId);
+  const request=await db.runTransaction(async tx=>{
+    const d=(await tx.get(ref)).data();
+    if(!d||d.status)return null;
+    tx.update(ref,{status:'processing'});
+    return d;
+  });
+  if(!request)return;
+  const {uid,action,token}=request;
+  // Only explicitly supported actions; never return an arbitrary document or token.
+  const methods={config:pushConfig,register:registerPush,remove:removePush,test:testPhoto};
+  try{
+    if(typeof uid!=='string'||!Object.prototype.hasOwnProperty.call(methods,action))throw new HttpsError('invalid-argument','Invalid request.');
+    const {uid:ownerUid}=await role({auth:{uid}},'owner');
+    const cfg=(await coll('activityConfig').doc('main').get()).data();
+    if(cfg?.recipientUid!==ownerUid||cfg.pushEnabled!==true)throw new HttpsError('failed-precondition','Push setup is not configured.');
+    const result=await methods[action]({auth:{uid},data:{token}});
+    await ref.update({status:'succeeded',result,token:null,finishedAt:Date.now()});
+  }catch(err){
+    const code=['permission-denied','unauthenticated','invalid-argument','failed-precondition','resource-exhausted'].includes(err?.code)?err.code:'internal';
+    await ref.update({status:'failed',errorCode:code,token:null,finishedAt:Date.now()});
+  }
 });
 
 // Claim once before contacting the free push provider; do not retry unknown outcomes.

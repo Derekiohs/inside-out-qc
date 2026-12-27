@@ -27,7 +27,7 @@ function pushHarness({enabled=true,role='owner',apple=false,installed=false,perm
   const store={mode:'firebase',user:{role,uid:'u'},onChange:cb=>callbacks.push(cb)};
   const win={IO,IO_CONFIG:{activityPushEnabled:enabled},Notification:{permission:'default',requestPermission:async()=>{requests++;win.Notification.permission=permission;return permission;}},PushManager:function(){},isSecureContext:true,location:{href:'https://app.example/index.html'},matchMedia:()=>({matches:installed})};
   const nav={userAgent:apple?'iPhone':'Android',serviceWorker:{register:async()=>reg}};
-  const fn={getFunctions:()=>({}),httpsCallable:(f,name)=>async data=>{calls.push([name,data]);return {data:{vapidKey:'synthetic'}};}};
+  const fn={getFirestore:()=>({}),serverTimestamp:()=>({}),collection:()=>({}),addDoc:async(c,data)=>{calls.push([data.action,data]);return {data};},onSnapshot:(ref,cb)=>{queueMicrotask(()=>cb({data:()=>({status:'succeeded',result:{vapidKey:'synthetic'}})}));return ()=>{};},deleteDoc:async()=>{}};
   const messaging={isSupported:async()=>true,getMessaging:()=>({}),getToken:async()=> 'synthetic-token',onMessage:(m,cb)=>{foreground=cb;return ()=>foreground=null;},deleteToken:async()=>{tokenDeletes++;}};
   vm.runInNewContext(pushCode,{window:win,IOStore:store,navigator:nav,localStorage,URL,setTimeout,clearTimeout,__mockImport:async u=>{imports++;return u.includes('firebase-app')?{getApp:()=>({})}:u.includes('firebase-messaging')?messaging:fn;}});
   return {api:win.IOPush,IO,store,calls,alerts,requests:()=>requests,imports:()=>imports,tokenDeletes:()=>tokenDeletes,change:()=>callbacks.forEach(cb=>cb()),receive:p=>foreground?.(p)};
@@ -40,11 +40,11 @@ test('disabled push keeps SDK off; non-owner and uninstalled iPhone cannot regis
 test('owner opt-in, foreground privacy, and disable; no provider calls on permission denial',async()=>{
   const denied=pushHarness({permission:'denied'});await denied.IO.actions['push-enable']();assert.equal(denied.imports(),0);
   const h=pushHarness({apple:true,installed:true});await h.IO.actions['push-enable']();
-  assert.equal(h.requests(),1);assert.deepEqual(h.calls.map(c=>c[0]),['activityPushConfig','activityRegisterPush']);
+  assert.equal(h.requests(),1);assert.deepEqual(h.calls.map(c=>c[0]),['config','register']);
   assert.match(h.api.settingsHtml(),/Alerts enabled/);
   h.receive({data:{activity:'1',title:'Employee active',body:'private employee details',eventId:'event1'}});
   assert.equal(h.alerts.length,1);assert.doesNotMatch(h.alerts[0][1].body,/private employee/);
-  await h.IO.actions['push-disable']();assert.equal(h.calls.at(-1)[0],'activityRemovePush');assert.equal(h.tokenDeletes(),1);
+  await h.IO.actions['push-disable']();assert.equal(h.calls.at(-1)[0],'remove');assert.equal(h.tokenDeletes(),1);
 });
 test('owner role loss detaches foreground notifications without intercepting authentication',async()=>{
   const h=pushHarness();await h.IO.actions['push-enable']();h.store.user={uid:'worker',role:'field'};h.change();
@@ -61,6 +61,6 @@ test('background worker handles data events and opens the actual app scope',asyn
 
 test('registered owner can request a labeled test photo without modifying a project',async()=>{
  const h=pushHarness();await h.IO.actions['push-enable']();assert.match(h.api.settingsHtml(),/Send test photo alert/);
- await h.IO.actions['push-test-photo']();assert.equal(h.calls.at(-1)[0],'activityTestPhoto');assert.match(h.api.settingsHtml(),/Sample uploaded/);
+ await h.IO.actions['push-test-photo']();assert.equal(h.calls.at(-1)[0],'test');assert.match(h.api.settingsHtml(),/Sample uploaded/);
  h.receive({data:{activity:'1',title:'TEST: Photo uploaded',eventId:'sample'}});assert.match(h.alerts[0][1].body,/Synthetic sample/);
 });

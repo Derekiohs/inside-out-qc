@@ -97,6 +97,30 @@ service cloud.firestore {
     // Configuration, recipients and tokens are server-only; no client access.
     match /activityConfig/{id} { allow read, write: if false; }
     match /activityPushTokens/{id} { allow read, write: if false; }
+    // Only the designated active owner may send private, bounded notification requests.
+    function pushOwner() {
+      let cfg = get(/databases/$(database)/documents/activityConfig/main).data;
+      return owner() && cfg.recipientUid == request.auth.uid && cfg.pushEnabled == true;
+    }
+    match /activityPushRequests/{id} {
+      allow create: if pushOwner()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && (
+          (request.resource.data.action in ['config','test']
+            && request.resource.data.keys().hasOnly(['uid','action','createdAt']))
+          ||
+          (request.resource.data.action in ['register','remove']
+            && request.resource.data.keys().hasOnly(['uid','action','createdAt','token'])
+            && request.resource.data.token is string
+            && request.resource.data.token.size() >= 30
+            && request.resource.data.token.size() <= 4096)
+        );
+      allow get: if pushOwner() && resource.data.uid == request.auth.uid;
+      allow delete: if pushOwner() && resource.data.uid == request.auth.uid
+        && resource.data.status in ['succeeded','failed'];
+      allow list, update: if false;
+    }
     // Everything else is denied by default. Proof state validation,
     // append-only history, and a controlled closeout are separate P0 work.
   }

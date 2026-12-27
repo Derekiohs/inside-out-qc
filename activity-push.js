@@ -12,10 +12,33 @@
   function appleMobile(){return /iPhone|iPad|iPod/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);}
   function refresh(){if(uid()&&IO.state.view==='settings')IO.render(false);}
   function openSdk(){
-    if(sdk)return Promise.resolve(sdk);if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-messaging.js'),import(SDK+'firebase-functions.js')]).then(async function(m){
+    if(sdk)return Promise.resolve(sdk);if(!loading)loading=Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-messaging.js'),import(SDK+'firebase-firestore.js')]).then(async function(m){
       if(!await m[1].isSupported())throw new Error('Push is not supported in this browser.');
-      var app=m[0].getApp();sdk={m:m[1],messaging:m[1].getMessaging(app),f:m[2],functions:m[2].getFunctions(app,'us-central1')};return sdk;
+      var app=m[0].getApp();sdk={m:m[1],messaging:m[1].getMessaging(app),f:m[2],db:m[2].getFirestore(app)};return sdk;
     }).catch(function(e){loading=null;throw e;});return loading;
+  }
+  // Private authenticated Firestore queue. Observe only this request, then clean up.
+  async function command(s,user,action,token){
+    if(uid()!==user)throw Error('Sign in first.');
+    var payload={uid:user,action:action,createdAt:s.f.serverTimestamp()};
+    if(token!==undefined)payload.token=token;
+    var ref=await s.f.addDoc(s.f.collection(s.db,'activityPushRequests'),payload);
+    return new Promise(function(resolve,reject){
+      var stop=null,done=false;
+      var timer=setTimeout(function(){finish(Error('Alert setup timed out. Try again online.'));},65000);
+      function finish(error,result,terminal){
+        if(done)return;done=true;clearTimeout(timer);if(stop)stop();
+        if(terminal&&uid()===user)s.f.deleteDoc(ref).catch(function(){});
+        if(error)reject(error);else resolve(result);
+      }
+      stop=s.f.onSnapshot(ref,function(snap){
+        if(uid()!==user){finish(Error('Sign in first.'));return;}
+        var d=snap.data();if(!d)return;
+        if(d.status==='succeeded')finish(null,d.result,true);
+        else if(d.status==='failed'){var e=Error('Alert request could not be completed.');e.code='functions/'+d.errorCode;finish(e,null,true);}
+      },function(e){finish(e);});
+      if(done&&stop)stop();
+    });
   }
   async function worker(){
     var reg=await navigator.serviceWorker.register('./activity-push-sw.js',{scope:'./activity-push/'});if(reg.active)return reg;
@@ -43,24 +66,24 @@
       var permission=root.Notification.permission==='granted'?'granted':await root.Notification.requestPermission();
       if(permission!=='granted')throw Error('Notification permission was not granted. Check device settings.');
       if(uid()!==user)return;refresh();var s=await openSdk(),reg=await worker();if(uid()!==user)return;
-      var cfg=await s.f.httpsCallable(s.functions,'activityPushConfig')({});if(uid()!==user)return;
-      var token=await s.m.getToken(s.messaging,{vapidKey:cfg.data.vapidKey,serviceWorkerRegistration:reg});
+      var cfg=await command(s,user,'config');if(uid()!==user)return;
+      var token=await s.m.getToken(s.messaging,{vapidKey:cfg.vapidKey,serviceWorkerRegistration:reg});
       if(!token||uid()!==user){if(token)await s.m.deleteToken(s.messaging);return;}
-      await s.f.httpsCallable(s.functions,'activityRegisterPush')({token:token});
+      await command(s,user,'register',token);
       if(uid()!==user){await s.m.deleteToken(s.messaging);return;}
       var old=marker();save({uid:user,token:token});attach(s,reg,user);status='Alerts enabled on this device.';
-      if(old?.uid===user&&old.token!==token)await s.f.httpsCallable(s.functions,'activityRemovePush')({token:old.token}).catch(function(){});
+      if(old?.uid===user&&old.token!==token)await command(s,user,'remove',old.token).catch(function(){});
     }catch(e){status=e.code==='functions/failed-precondition'?'Alerts are not configured on the server yet.':String(e.message||'Unable to enable alerts.');}
     finally{busy=false;refresh();}
   };
   IO.actions['push-test-photo']=async function(){
     var user=uid();if(!user||busy||marker()?.uid!==user)return;busy=true;status='Uploading labeled test photo…';refresh();
-    try{var s=await openSdk();if(uid()!==user)return;await s.f.httpsCallable(s.functions,'activityTestPhoto')({});if(uid()===user)status='Sample uploaded. Check your phone or desktop for the TEST alert.';}
+    try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'test');if(uid()===user)status='Sample uploaded. Check your phone or desktop for the TEST alert.';}
     catch(e){status=e.code==='functions/resource-exhausted'?'Wait five minutes between test photos.':e.code==='functions/failed-precondition'?'Enable photo alerts first.':'Unable to upload the test photo.';}
     finally{busy=false;refresh();}
   };
   IO.actions['push-disable']=async function(){var user=uid(),m=marker();if(!user||busy||m?.uid!==user)return;busy=true;
-    try{var s=await openSdk();if(uid()!==user)return;await s.f.httpsCallable(s.functions,'activityRemovePush')({token:m.token});await s.m.deleteToken(s.messaging);save(null);detach();status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
+    try{var s=await openSdk();if(uid()!==user)return;await command(s,user,'remove',m.token);await s.m.deleteToken(s.messaging);save(null);detach();status='Alerts disabled.';}catch(e){status='Could not disable alerts. Try again online or revoke notification permission in browser settings.';}finally{busy=false;refresh();}
   };
   function changed(){var user=uid();if(user===lastOwner)return;var previous=lastOwner;lastOwner=user;status='';detach();var m=marker();
     if(previous&&previous!==user&&m?.uid===previous){save(null);if(sdk)sdk.m.deleteToken(sdk.messaging).catch(function(){});return;}
