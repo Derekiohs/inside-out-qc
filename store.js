@@ -321,6 +321,34 @@
         steps: fb.m.fs.arrayUnion(clone(step)), updatedAt: now()
       });
     },
+    editChecklist: function (id, expected, changes) {
+      if (!ownerOnly() || !canUseRemoteJob(id)) return denied();
+      var uid = remoteUser(), version = sessionVersion, m = fb.m.fs, ref = m.doc(fb.db, 'jobs', id);
+      return m.runTransaction(fb.db, function(tx) {
+        return tx.get(ref).then(function(snap) {
+          if (!snap.exists() || !ownerOnly() || remoteUser() !== uid || version !== sessionVersion) throw Error('Project or PM session changed.');
+          var job = Object.assign({id:id}, snap.data());
+          var steps = root.IOJobs.editChecklist(job, expected, changes);
+          tx.update(ref, {steps:steps, updatedAt:now()});
+        });
+      });
+    },
+    // Protect checklist edits from an older screen's whole-array addition.
+    extendChecklist: function(id, expected, fields) {
+      if (!manageJobs() || !canUseRemoteJob(id)) return denied();
+      var uid = remoteUser(), version = sessionVersion, m = fb.m.fs, ref = m.doc(fb.db, 'jobs', id);
+      return m.runTransaction(fb.db, function(tx) {
+        return tx.get(ref).then(function(snap) {
+          if (!snap.exists() || !manageJobs() || remoteUser() !== uid || version !== sessionVersion) throw Error('Project or staff session changed.');
+          var job = Object.assign({id:id}, snap.data());
+          if (job.status === 'done' || root.IOJobs.checklistToken(job) !== expected) throw Error('Project checklist changed. Close and reopen the project before adding tasks.');
+          if (!ownerOnly() && (job.assignedUids || []).indexOf(uid) < 0) throw Error('Project assignment changed.');
+          var patch = {steps:clone(fields.steps),updatedAt:now()};
+          if (fields.templateIds) patch.templateIds = Array.from(new Set((job.templateIds || []).concat(fields.templateIds)));
+          tx.update(ref, patch);
+        });
+      });
+    },
     reviewCorrection: function (id, stepId, expected, decision, reason) {
       if (!ownerOnly()) return denied();
       var uid = remoteUser(), m = fb.m.fs, ref = m.doc(fb.db, 'jobs', id);
@@ -431,6 +459,20 @@
       if (api.mode === 'firebase') return remote.appendPunchStep(id, step);
       return api.updateJob(id, { steps: (job.steps || []).concat([step]) });
     },
+    editChecklist: function(id, expected, changes) {
+      var job = api.job(id);
+      if (!job || !api.user || api.user.role !== 'owner') return denied();
+      if (api.mode === 'firebase') return remote.editChecklist(id, expected, changes);
+      return Promise.resolve().then(function() {
+        return api.updateJob(id, {steps:root.IOJobs.editChecklist(api.job(id), expected, changes)});
+      });
+    },
+    extendChecklist: function(id, expected, fields) {
+      if (!manageJobs() || !api.job(id)) return denied();
+      if (api.mode === 'firebase') return remote.extendChecklist(id, expected, fields);
+      if (root.IOJobs.checklistToken(api.job(id)) !== expected) return Promise.reject(Error('Checklist changed. Reopen the project.'));
+      return api.updateJob(id, fields);
+    },
     // Directory is owner-only; unlike the assignment picker, includes inactive employees.
     teamDirectory: function () {
       if (api.mode !== 'firebase' || !ownerOnly()) return denied();
@@ -497,7 +539,7 @@
 
     // Save a photo or video on the device and queue the upload. Returns the localKey.
     addMedia: function (jobId, stepId, blob, type) {
-      if (!api.job(jobId) || api.job(jobId).status === 'done' || (api.mode === 'firebase' && !canUseRemoteJob(jobId))) return denied();
+      if (!api.job(jobId) || api.job(jobId).status === 'done' || !(api.job(jobId).steps || []).some(function(s) { return s.id === stepId; }) || (api.mode === 'firebase' && !canUseRemoteJob(jobId))) return denied();
       var key = uid('m');
       return mediaPut(key, { blob: blob, jobId: jobId, stepId: stepId, type: type, ownerUid: remoteUser(), uploaded: api.mode === 'local', at: now() })
         .then(function () { api.countPending(); setTimeout(api.flushUploads, 50); return key; });

@@ -120,7 +120,7 @@
     var sh = document.getElementById('sheet');
     sh.hidden = true; sh.querySelector('.sheet-card').innerHTML = '';
     document.body.style.overflow = '';
-    IO.sheetCtx = null;
+    IO.sheetCtx = null; IO.checklistCtx = null;
   };
 
   // ── Photo and video thumbnails (loaded after render) ──────────────────────
@@ -235,6 +235,7 @@
         html += '<div class="card small"><span class="pill videoPair">Waiting</span> ' + esc(w.step.text.split(':')[0]) +
           ': end video unlocks ' + esc(IO.fmtWhen(w.unlockAt)) + ' (in ' + IO.fmtLeft(w.unlockAt - now) + ')</div>';
       });
+      if (owner && job.status !== 'done') html += '<button class="btn block" style="margin-bottom:12px" data-action="edit-project-checklist" data-job="' + esc(job.id) + '">Edit project checklist</button>';
       phases.forEach(function (ph) {
         var done = ph.steps.filter(function (s) { return IOJobs.isDone(job, s); }).length;
         var open = ph.steps.some(function (s) { return s.id === nextId; }) || p.open === ph.name;
@@ -271,6 +272,47 @@
     }
   };
   IO.actions['open-job'] = function (el) { IO.go('job', { id: el.getAttribute('data-job') }); };
+
+  IO.actions['edit-project-checklist'] = function(el) {
+    var job = IOStore.job(el.getAttribute('data-job'));
+    if (IO.role() !== 'owner' || !job || job.status === 'done') return IO.toast('An open project and project manager access are required.', true);
+    var editable = (job.steps || []).filter(function(s) { return IOJobs.canEditChecklistStep(job, s); });
+    var phases = IOTemplates.groupByPhase((job.steps || []).filter(function(s) { return !IOJobs.isPunchStep(s) && s.phase !== 'Punch list'; }));
+    IO.checklistCtx = {jobId:job.id, expected:IOJobs.checklistToken(job), steps:editable};
+    IO.openSheet('<h3 style="margin-top:0">Edit project checklist</h3><b>' + esc(job.name) + '</b>' +
+      '<p class="small muted">Select tasks to remove, or edit their wording and instructions. Only this project changes. Recorded work and deficiencies are protected. Make sure field uploads have synced first.</p>' +
+      phases.map(function(ph) {
+        return '<details class="phase" open><summary>' + esc(ph.name) + '<span class="count">' + ph.steps.length + '</span></summary>' +
+          ph.steps.map(function(s) {
+            var ix = editable.indexOf(s);
+            if (ix < 0) return '<div class="card small">' + esc(s.text) + '<div class="muted">Locked · recorded work</div></div>';
+            return '<div class="card"><label class="check-row"><input type="checkbox" id="qc-remove-' + ix + '"><span><b>' + esc(s.text) + '</b><div class="small muted">Remove from project</div></span></label>' +
+              '<details><summary class="small">Edit task wording</summary><label class="f" for="qc-text-' + ix + '">Task</label><textarea class="input" maxlength="500" id="qc-text-' + ix + '">' + esc(s.text) + '</textarea>' +
+              '<label class="f" for="qc-tip-' + ix + '">Instructions</label><textarea class="input" maxlength="1000" id="qc-tip-' + ix + '">' + esc(s.tip || '') + '</textarea>' +
+              '<div class="small muted">Proof requirement: ' + IO.proofPill(s) + '</div></details></div>';
+          }).join('') + '</details>';
+      }).join('') + (editable.length ? '' : '<p class="small muted">No unused tasks are available to edit.</p>') +
+      '<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="close-sheet">Cancel</button>' +
+      (editable.length ? '<button class="btn primary" data-action="save-project-checklist" data-job="' + esc(job.id) + '">Save changes</button>' : '') + '</div>');
+  };
+  IO.actions['save-project-checklist'] = function(el) {
+    var ctx = IO.checklistCtx;
+    if (el.disabled || IO.role() !== 'owner' || !ctx || ctx.jobId !== el.getAttribute('data-job')) return;
+    var changes = [], removed = 0;
+    ctx.steps.forEach(function(s, i) {
+      if (document.getElementById('qc-remove-' + i).checked) { changes.push({id:s.id,remove:true}); removed++; return; }
+      var text = document.getElementById('qc-text-' + i).value, tip = document.getElementById('qc-tip-' + i).value;
+      if (text !== s.text || tip !== (s.tip || '')) changes.push({id:s.id,text:text,tip:tip});
+    });
+    if (!changes.length) { IO.closeSheet(); return IO.toast('No checklist changes.'); }
+    try { IOJobs.editChecklist(IOStore.job(ctx.jobId), ctx.expected, changes); } catch(err) { return IO.fail(err); }
+    if (removed && !confirm('Remove ' + removed + ' unused task' + (removed === 1 ? '' : 's') + ' from this project? The master template stays unchanged.')) return;
+    el.disabled = true; el.textContent = 'Saving…';
+    return IOStore.editChecklist(ctx.jobId, ctx.expected, changes).then(function() {
+      if (IO.checklistCtx === ctx) IO.closeSheet();
+      IO.toast('Checklist updated' + (removed ? ' · ' + removed + ' removed' : '')); IO.render(true);
+    }, function(err) { el.disabled = false; el.textContent = 'Save changes'; IO.fail(err); });
+  };
 
   IO.actions['job-status'] = function (el) {
     if (IO.role() !== 'owner' || IOStore.mode !== 'firebase') return IO.toast('Project manager access required.', true);
@@ -355,7 +397,7 @@
     var lastIdx = -1;
     steps.forEach(function (s, i) { if (s.phase === phase) lastIdx = i; });
     if (lastIdx === -1) steps.push(step); else steps.splice(lastIdx + 1, 0, step);
-    IOStore.updateJob(job.id, { steps: steps }).then(function () { IO.closeSheet(); IO.toast('Step added'); IO.render(true); }, IO.fail);
+    IOStore.extendChecklist(job.id, IOJobs.checklistToken(job), { steps: steps }).then(function () { IO.closeSheet(); IO.toast('Step added'); IO.render(true); }, IO.fail);
   };
   IO.actions['add-template-to-job'] = function (el) {
     if (!IO.canManageJobs()) return IO.toast('Project manager or supervisor access required.', true);
@@ -378,7 +420,7 @@
     var steps = job.steps.concat(added).map(function (s, i) { return { s: s, i: i }; })
       .sort(function (a, b) { return (order[a.s.kind] - order[b.s.kind]) || (a.i - b.i); }).map(function (x) { return x.s; });
     var tids = (job.templateIds || []).concat(ids.filter(function (id) { return (job.templateIds || []).indexOf(id) === -1; }));
-    IOStore.updateJob(job.id, { steps: steps, templateIds: tids }).then(function () {
+    IOStore.extendChecklist(job.id, IOJobs.checklistToken(job), { steps: steps, templateIds: tids }).then(function () {
       IO.closeSheet(); IO.toast(added.length + ' steps added'); IO.render(true);
     }, IO.fail);
   };
