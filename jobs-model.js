@@ -225,6 +225,33 @@
     if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(value[k]); }).join(',') + '}';
     return JSON.stringify(value == null ? null : value);
   }
+  // Assigned checklist changes never mutate the reusable master template.
+  function checklistToken(job) { return stable(job.steps || []); }
+  function canEditChecklistStep(job, step) {
+    if (!job || job.status === 'done' || !step || isPunchStep(step) || step.phase === 'Punch list') return false;
+    var st = stepState(job, step.id);
+    return !st.done && !st.doneAt && !st.by && !st.note && !st.sub &&
+      !(st.proofs || []).length && !(job.qcReviews || {})[step.id];
+  }
+  function editChecklist(job, expected, changes) {
+    if (job.status === 'done') throw Error('Reopen the project before editing its checklist.');
+    if (checklistToken(job) !== expected) throw Error('The checklist changed. Close the editor and reopen the latest checklist.');
+    var steps = job.steps || [], edits = new Map();
+    if (!Array.isArray(changes)) throw Error('Invalid checklist changes.');
+    changes.forEach(function (change) {
+      var step = steps.find(function(s) { return s.id === change.id; });
+      if (!step || edits.has(change.id) || !canEditChecklistStep(job, step))
+        throw Error('A selected task is missing or has recorded work. Reopen the latest checklist.');
+      if (change.remove === true) { edits.set(change.id, null); return; }
+      var text = String(change.text || '').trim(), tip = String(change.tip || '').trim();
+      if (!text || text.length > 500 || tip.length > 1000) throw Error('Enter a task (up to 500 characters) and instructions (up to 1,000).');
+      edits.set(change.id, Object.assign({}, step, {text:text, tip:tip}));
+    });
+    var next = steps.map(function(s) { return edits.has(s.id) ? edits.get(s.id) : s; }).filter(Boolean);
+    if (!next.some(function(s) { return !isPunchStep(s) && s.phase !== 'Punch list'; }))
+      throw Error('Keep at least one QC task. Add a new task first if necessary.');
+    return next;
+  }
   function linkedProof(job, step, proof) {
     var prefix = 'jobs/' + job.id + '/' + step.id + '/';
     return !!(proof && typeof proof.path === 'string' && proof.path.indexOf(prefix) === 0 &&
@@ -356,7 +383,7 @@
     dayKey: dayKey, stepState: stepState, isDone: isDone, pairStage: pairStage, isStale: isStale,
     applyProof: applyProof, applyCheck: applyCheck, progress: progress, nextSteps: nextSteps,
     skippedSteps: skippedSteps, lastActivity: lastActivity, feed: feed, flags: flags,
-    daySummary: daySummary, workflow: workflow, isPunchStep: isPunchStep, punchInput: punchInput, punchRows: punchRows, punchSummary: punchSummary, correctionReview: correctionReview, closeoutBlockers: closeoutBlockers, closeoutToken: closeoutToken, HOUR: HOUR, STALE_MS: STALE_MS
+    daySummary: daySummary, workflow: workflow, isPunchStep: isPunchStep, punchInput: punchInput, punchRows: punchRows, punchSummary: punchSummary, correctionReview: correctionReview, closeoutBlockers: closeoutBlockers, closeoutToken: closeoutToken, checklistToken: checklistToken, canEditChecklistStep: canEditChecklistStep, editChecklist: editChecklist, HOUR: HOUR, STALE_MS: STALE_MS
   };
   root.IOJobs = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
