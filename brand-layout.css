@@ -1,8 +1,8 @@
 /* IOHS approved brand: one responsive app, shared mobile and desktop workflows. */
 :root {
-  --navy:#181815; --navy2:#24241f; --orange:#d4af45; --orange-ink:#71521a; --orange-soft:#faf3e1;
+  --navy:#000000; --navy2:#171717; --orange:#C3A56F; --orange-ink:#71521a; --orange-soft:#faf3e1;
   --primary:#765719; --on-accent:#fff; --tree:#ab9a70;
-  --bg:#f6f5f1; --card:#fff; --line:#e3e0d8; --line2:#c9c5b9;
+  --bg:#F6F3ED; --card:#fff; --line:#e3e0d8; --line2:#c9c5b9;
   --text:#22221e; --text2:#494943; --text3:#66645d;
   --radius:12px;
   --head-font:"Trajan Pro 3","TrajanPro3-Regular","Cinzel",Georgia,serif;
@@ -39,7 +39,7 @@
 .signin-hero {background:var(--navy);border-bottom:1px solid var(--orange);padding:calc(34px + var(--safe-top)) 20px 28px}
 .signin-hero img {width:min(100%,420px);display:block;margin:0 auto}
 .signin-hero .tag {color:#eee7d5;font-size:17px}
-.signin-hero .app {color:#d4af45;font-size:12px;letter-spacing:2px}
+.signin-hero .app {color:#C3A56F;font-size:12px;letter-spacing:2px}
 .signin .card {padding:22px}
 @media (max-width:359px) {
   .brand {gap:6px}
@@ -63,7 +63,7 @@
   }
   #nav .nav-brand {display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 2px 22px;border-bottom:1px solid #38352c;margin-bottom:16px}
   .nav-brand img {display:block;width:100%;height:auto;max-height:76px;object-fit:contain}
-  .nav-brand span {color:#d4af45;text-transform:uppercase;font-size:11px;font-weight:600;letter-spacing:1.8px}
+  .nav-brand span {color:#C3A56F;text-transform:uppercase;font-size:11px;font-weight:600;letter-spacing:1.8px}
   #nav .nav-inner {display:flex;flex-direction:column;width:100%;max-width:none;gap:6px}
   #nav button {width:100%;flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:12px 14px;min-height:48px;text-align:left;font-size:14px;border-radius:8px;border-left:3px solid transparent}
   #nav button .ni {font-size:19px;width:20px;text-align:center;color:inherit}
