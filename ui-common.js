@@ -273,45 +273,78 @@
   };
   IO.actions['open-job'] = function (el) { IO.go('job', { id: el.getAttribute('data-job') }); };
 
+  // Explicit tap targets avoid relying on a small native checkbox inside a scrolling sheet.
+  function checklistSelection(ctx) {
+    var summary = document.getElementById('qc-removal-summary');
+    var save = document.getElementById('qc-save-checklist');
+    var n = ctx.removed.size;
+    if (summary) summary.textContent = n ? n + ' task' + (n === 1 ? '' : 's') + ' selected for removal. Undo any selection before saving.' : 'No tasks selected for removal.';
+    if (save) save.textContent = n ? 'Save changes (' + n + ' removal' + (n === 1 ? '' : 's') + ')' : 'Save changes';
+  }
   IO.actions['edit-project-checklist'] = function(el) {
     var job = IOStore.job(el.getAttribute('data-job'));
     if (IO.role() !== 'owner' || !job || job.status === 'done') return IO.toast('An open project and project manager access are required.', true);
     var editable = (job.steps || []).filter(function(s) { return IOJobs.canEditChecklistStep(job, s); });
     var phases = IOTemplates.groupByPhase((job.steps || []).filter(function(s) { return !IOJobs.isPunchStep(s) && s.phase !== 'Punch list'; }));
-    IO.checklistCtx = {jobId:job.id, expected:IOJobs.checklistToken(job), steps:editable};
+    IO.checklistCtx = {jobId:job.id, expected:IOJobs.checklistToken(job), steps:editable, removed:new Set(), confirmPending:null, saving:false};
     IO.openSheet('<h3 style="margin-top:0">Edit project checklist</h3><b>' + esc(job.name) + '</b>' +
-      '<p class="small muted">Select tasks to remove, or edit their wording and instructions. Only this project changes. Recorded work and deficiencies are protected. Make sure field uploads have synced first.</p>' +
+      '<p class="small muted">Tap Remove from project for unused tasks, or edit their wording. Nothing changes until you save. Recorded work and deficiencies are protected. Make sure field uploads have synced first.</p>' +
+      '<div class="qc-checklist-toolbar"><p id="qc-removal-summary" class="small" role="status" aria-live="polite">No tasks selected for removal.</p>' +
+      '<div class="btn-row"><button type="button" class="btn" data-action="close-sheet">Cancel</button>' +
+      (editable.length ? '<button type="button" id="qc-save-checklist" class="btn primary" data-action="save-project-checklist" data-job="' + esc(job.id) + '">Save changes</button>' : '') + '</div></div>' +
       phases.map(function(ph) {
         return '<details class="phase" open><summary>' + esc(ph.name) + '<span class="count">' + ph.steps.length + '</span></summary>' +
           ph.steps.map(function(s) {
             var ix = editable.indexOf(s);
             if (ix < 0) return '<div class="card small">' + esc(s.text) + '<div class="muted">Locked · recorded work</div></div>';
-            return '<div class="card"><label class="check-row"><input type="checkbox" id="qc-remove-' + ix + '"><span><b>' + esc(s.text) + '</b><div class="small muted">Remove from project</div></span></label>' +
+            return '<div class="card" id="qc-task-' + ix + '"><b>' + esc(s.text) + '</b>' +
+              '<button type="button" class="btn danger block qc-remove-task" data-action="toggle-project-task-removal" data-job="' + esc(job.id) + '" data-index="' + ix + '" aria-pressed="false" aria-label="Remove ' + esc(s.text) + ' from project">Remove from project</button>' +
               '<details><summary class="small">Edit task wording</summary><label class="f" for="qc-text-' + ix + '">Task</label><textarea class="input" maxlength="500" id="qc-text-' + ix + '">' + esc(s.text) + '</textarea>' +
               '<label class="f" for="qc-tip-' + ix + '">Instructions</label><textarea class="input" maxlength="1000" id="qc-tip-' + ix + '">' + esc(s.tip || '') + '</textarea>' +
               '<div class="small muted">Proof requirement: ' + IO.proofPill(s) + '</div></details></div>';
           }).join('') + '</details>';
-      }).join('') + (editable.length ? '' : '<p class="small muted">No unused tasks are available to edit.</p>') +
-      '<div class="btn-row" style="margin-top:16px"><button class="btn" data-action="close-sheet">Cancel</button>' +
-      (editable.length ? '<button class="btn primary" data-action="save-project-checklist" data-job="' + esc(job.id) + '">Save changes</button>' : '') + '</div>');
+      }).join('') + (editable.length ? '' : '<p class="small muted">No unused tasks are available to edit.</p>'));
+  };
+  IO.actions['toggle-project-task-removal'] = function(el) {
+    var ctx = IO.checklistCtx, ix = Number(el.getAttribute('data-index'));
+    if (IO.role() !== 'owner' || !ctx || ctx.saving || ctx.jobId !== el.getAttribute('data-job') || !Number.isInteger(ix) || ix < 0 || ix >= ctx.steps.length) return;
+    var selected = !ctx.removed.has(ix);
+    if (selected) ctx.removed.add(ix); else ctx.removed.delete(ix);
+    ctx.confirmPending = null;
+    el.setAttribute('aria-pressed', String(selected));
+    el.setAttribute('aria-label', selected ? 'Undo removal of ' + ctx.steps[ix].text : 'Remove ' + ctx.steps[ix].text + ' from project');
+    el.textContent = selected ? 'Undo removal' : 'Remove from project';
+    document.getElementById('qc-task-' + ix).classList.toggle('qc-remove-selected', selected);
+    checklistSelection(ctx);
   };
   IO.actions['save-project-checklist'] = function(el) {
     var ctx = IO.checklistCtx;
-    if (el.disabled || IO.role() !== 'owner' || !ctx || ctx.jobId !== el.getAttribute('data-job')) return;
+    if (el.disabled || IO.role() !== 'owner' || !ctx || ctx.saving || ctx.jobId !== el.getAttribute('data-job')) return;
     var changes = [], removed = 0;
     ctx.steps.forEach(function(s, i) {
-      if (document.getElementById('qc-remove-' + i).checked) { changes.push({id:s.id,remove:true}); removed++; return; }
+      if (ctx.removed.has(i)) { changes.push({id:s.id,remove:true}); removed++; return; }
       var text = document.getElementById('qc-text-' + i).value, tip = document.getElementById('qc-tip-' + i).value;
       if (text !== s.text || tip !== (s.tip || '')) changes.push({id:s.id,text:text,tip:tip});
     });
     if (!changes.length) { IO.closeSheet(); return IO.toast('No checklist changes.'); }
-    try { IOJobs.editChecklist(IOStore.job(ctx.jobId), ctx.expected, changes); } catch(err) { return IO.fail(err); }
-    if (removed && !confirm('Remove ' + removed + ' unused task' + (removed === 1 ? '' : 's') + ' from this project? The master template stays unchanged.')) return;
-    el.disabled = true; el.textContent = 'Saving…';
+    try { IOJobs.editChecklist(IOStore.job(ctx.jobId), ctx.expected, changes); } catch(err) { ctx.confirmPending = null; checklistSelection(ctx); return IO.fail(err); }
+    // In-sheet confirmation works in standalone iPhone web apps without a native confirm dialog.
+    var signature = JSON.stringify(changes);
+    if (removed && ctx.confirmPending !== signature) {
+      ctx.confirmPending = signature;
+      document.getElementById('qc-removal-summary').textContent = 'Confirm removal of ' + removed + ' unused task' + (removed === 1 ? '' : 's') + ' from this project only. The master template stays unchanged.';
+      el.textContent = 'Confirm removal (' + removed + ')';
+      return;
+    }
+    ctx.saving = true; el.disabled = true; el.textContent = 'Saving…';
     return IOStore.editChecklist(ctx.jobId, ctx.expected, changes).then(function() {
       if (IO.checklistCtx === ctx) IO.closeSheet();
       IO.toast('Checklist updated' + (removed ? ' · ' + removed + ' removed' : '')); IO.render(true);
-    }, function(err) { el.disabled = false; el.textContent = 'Save changes'; IO.fail(err); });
+    }, function(err) {
+      ctx.saving = false; ctx.confirmPending = null;
+      if (IO.checklistCtx === ctx) { el.disabled = false; checklistSelection(ctx); }
+      IO.fail(err);
+    });
   };
 
   IO.actions['job-status'] = function (el) {
