@@ -20,7 +20,7 @@ test('CRM REST and rules integrate with verified owner; adversarial writes and r
    assert.ok(url.startsWith('https://firestore.googleapis.com/v1/projects/demo-iohs-crm/')); assert.equal(opts.cache,'no-store');
    return fetch(url.replace('https://firestore.googleapis.com',endpoint),opts);
   }});
-  let start=await api.load();assert.equal(start.clients.length,0);assert.equal(start.settings.link,'');
+  let start=await api.load();assert.equal(start.clients.length,0);assert.equal(start.settings.link,'https://search.google.com/local/writereview?placeid=ChIJ6TbERmFHw2wRPK-w4mePDsw');
   const client={id:'client1',name:'Synthetic Client',email:'client@example.invalid',phone:'',address:'',createdAt:now,updatedAt:now};
   await api.createClient(client);
   let data=await api.load(),c=data.clients[0];assert.equal(c.name,client.name);assert.ok(c._version);
@@ -36,6 +36,16 @@ test('CRM REST and rules integrate with verified owner; adversarial writes and r
   await api.stage(l,'won');data=await api.load();l=data.leads[0];assert.equal(l.stage,'won');
   await api.reopen(l);data=await api.load();l=data.leads[0];assert.equal(l.stage,'qualified');
   await api.archive(l,true);data=await api.load();l=data.leads[0];assert.ok(l.archived);await api.archive(l,false);
+  const caller={...client,id:'caller1',name:'Synthetic caller',phone:'555-0101',email:''};
+  const inquiry={...lead,id:'inquiry1',clientId:caller.id,name:'New phone inquiry',scope:'Test call',estimatedCents:null,followUp:'',source:'other'};
+  await api.quickLead(caller,inquiry);
+  data=await api.load();
+  assert.equal(data.clients.find(x=>x.id==='caller1').phone,'555-0101');
+  assert.equal(data.leads.find(x=>x.id==='inquiry1').clientId,'caller1');
+  await api.quickLead(null,{...inquiry,id:'inquiry2'});
+  await assert.rejects(api.quickLead({...caller,id:'caller2'},{...inquiry,clientId:'caller2'})); // duplicate lead: whole commit fails
+  data=await api.load();assert.ok(!data.clients.some(x=>x.id==='caller2'));assert.equal(data.leads.filter(x=>x.clientId==='caller1').length,2);
+  await assert.rejects(api.quickLead(null,{...inquiry,id:'inquiry3',clientId:'does-not-exist'})); // no orphan allowed
   const clientRef=ref('pm','clients','client1'),leadRef=ref('pm','opportunities','lead1');
   await assertSucceeds(getDoc(clientRef));await assertSucceeds(getDocs(collection(db('pm'),'crmPrivate','pm','clients')));
   for(const u of ['supervisor','field','other','inactive']){

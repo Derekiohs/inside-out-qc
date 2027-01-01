@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),vm=requir
 const source=p=>fs.readFileSync(p,'utf8');
 const tick=()=>new Promise(r=>setImmediate(r));
 test('all literal UI action identifiers are registered, and change handlers resolve',()=>{
- const files=['app.js','ui-common.js','field-ui.js','owner-ui.js','team-ui.js','calendar-ui.js','templates-ui.js','activity-presence.js','activity-push.js','index.html'];
+ const files=['app.js','ui-common.js','field-ui.js','owner-ui.js','team-ui.js','calendar-ui.js','templates-ui.js','crm-ui.js','activity-presence.js','activity-push.js','index.html'];
  const joined=files.map(source).join('\n');
  const refs=new Set([...joined.matchAll(/data-action="([\w-]+)"/g)].map(m=>m[1]));
  const defs=new Set([...joined.matchAll(/IO\.actions(?:\[\s*['"]([\w-]+)['"]\s*\]|\.([\w-]+))\s*=/g)].map(m=>m[1]||m[2]));

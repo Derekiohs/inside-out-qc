@@ -24,3 +24,8 @@
   #nav .nav-inner.crm-owner-nav {overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;justify-content:flex-start}
   #nav .nav-inner.crm-owner-nav button {flex:1 0 52px;min-width:52px;white-space:nowrap}
 }
+
+.crm-quick-button {min-height:52px;margin-bottom:12px;font-size:17px}
+.crm-quick-details {margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.crm-quick-details summary {cursor:pointer;font-weight:600;color:var(--text2);min-height:28px}
+.crm-quick-form .input {font-size:16px;min-height:46px}

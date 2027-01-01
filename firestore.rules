@@ -278,7 +278,7 @@ service cloud.firestore {
     function crmValidOpportunity(d,uid) {
       return d.keys().hasAll(['clientId','name','scope','source','stage','estimatedCents','followUp','archived','createdAt','updatedAt'])
         && d.keys().hasOnly(['clientId','name','scope','source','stage','estimatedCents','followUp','archived','createdAt','updatedAt'])
-        && crmId(d.clientId) && exists(/databases/$(database)/documents/crmPrivate/$(uid)/clients/$(d.clientId))
+        && crmId(d.clientId) && existsAfter(/databases/$(database)/documents/crmPrivate/$(uid)/clients/$(d.clientId))
         && crmText(d.name,180) && d.name.size() > 0 && crmText(d.scope,2000)
         && d.source in ['referral','website','google','designer','architect','social','repeat','other']
         && d.stage in ['new','qualified','consultation','estimating','proposal','won','lost']

@@ -7,6 +7,7 @@
 })(typeof window!=='undefined'?window:globalThis,function(model){
   'use strict';
   var LIMIT=1000;
+  var DEFAULT_REVIEW_LINK='https://search.google.com/local/writereview?placeid=ChIJ6TbERmFHw2wRPK-w4mePDsw';
   function safeId(v){if(typeof v!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(v))throw Error('Invalid CRM identifier');return v;}
   function reviewLink(input){
     var raw=String(input||'').trim();
@@ -97,15 +98,16 @@
       return page('');
     }
     function getSettings(s){
-      return send(s,path(s,'settings','reviews'),'GET',null,true).then(function(d){return d?decode(d,'settings'):{link:'',_version:null};});
+      return send(s,path(s,'settings','reviews'),'GET',null,true).then(function(d){return d?decode(d,'settings'):{link:DEFAULT_REVIEW_LINK,_version:null};});
     }
-    function write(s,kind,id,data,existing,transforms,custom){
+    function makeWrite(s,kind,id,data,existing,transforms,custom){
       var f=fields(data);Object.keys(custom||{}).forEach(function(k){f[k]=custom[k];});
       var w={update:{name:base(s)+path(s,kind,id),fields:f},currentDocument:existing?{updateTime:existing}:{exists:false},
         updateTransforms:transforms.map(function(k){return {fieldPath:k,setToServerValue:'REQUEST_TIME'};})};
       if(existing)w.updateMask={fieldPaths:Object.keys(f)};
-      return send(s,':commit','POST',{writes:[w]});
+      return w;
     }
+    function write(s,kind,id,data,existing,transforms,custom){return send(s,':commit','POST',{writes:[makeWrite(s,kind,id,data,existing,transforms,custom)]});}
     function createClient(input){var s=start(),r=model.client(input);if(input._version)throw Error('Use edit for an existing client.');
       return write(s,'clients',r.id,{name:r.name,email:r.email,phone:r.phone,address:r.address},null,['createdAt','updatedAt']);
     }
@@ -119,6 +121,14 @@
         return {clients:x[0].records,leads:x[1].records,settings:x[2],truncated:x[0].truncated||x[1].truncated};
       });},
       createClient:createClient,saveClient:saveClient,
+      quickLead:function(inputClient,inputLead){
+        var s=start(),l=model.lead(inputLead),c=inputClient?model.client(inputClient):null;
+        if(l.stage!=='new'||l.archived||inputLead._version||(c&&(inputClient._version||l.clientId!==c.id)))throw Error('Invalid new inquiry.');
+        var writes=[];
+        if(c)writes.push(makeWrite(s,'clients',c.id,{name:c.name,email:c.email,phone:c.phone,address:c.address},null,['createdAt','updatedAt']));
+        writes.push(makeWrite(s,'opportunities',l.id,Object.assign(leadContent(l),{clientId:l.clientId,stage:l.stage,archived:false}),null,['createdAt','updatedAt'],followUp(l)));
+        return send(s,':commit','POST',{writes:writes});
+      },
       createLead:function(input){var s=start(),r=model.lead(input);if(r.stage!=='new'||r.archived||input._version)throw Error('New leads must start in New inquiry.');
         return write(s,'opportunities',r.id,Object.assign(leadContent(r),{clientId:r.clientId,stage:r.stage,archived:false}),null,['createdAt','updatedAt'],followUp(r));},
       saveLead:function(input){var s=start(),r=model.lead(input);if(r.archived||!input._version)throw Error('Restore the lead or refresh before editing.');

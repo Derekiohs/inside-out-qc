@@ -10,7 +10,7 @@ mock=r'''// Test fixture only; no real credentials or live data.
  IOStore.init=function(){IOStore.mode='firebase';IOStore.user={uid:'test',role:'owner'};IOStore.jobsReady=true;return Promise.resolve();};
  function clone(x){return JSON.parse(JSON.stringify(x));}
  function update(a,r){var i=a.findIndex(x=>x.id===r.id);r._version='v'+Date.now();if(i<0)a.push(clone(r));else a[i]=clone(r);return Promise.resolve();}
- IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
+ IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),quickLead:(c,l)=>Promise.resolve().then(()=>{if(c)update(clients,c);return update(leads,l)}),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
 })();
 '''
 html=re.sub(r'<script src="firebase-config\.js\?v=\d+"></script>', '<script>window.IO_CONFIG={};</script>', source)
@@ -30,7 +30,21 @@ with sync_playwright() as p:
  errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
  page.on('dialog',lambda dialog:dialog.accept())
  page.goto(url)
- page.get_by_role('button',name='Open CRM',exact=True).click()
+ page.get_by_role('button',name='+ Quick lead',exact=True).click()
+ page.locator('#quick-name').fill('Synthetic phone caller')
+ page.locator('#quick-phone').fill('555-0101')
+ page.locator('#quick-project').fill('Kitchen inquiry')
+ page.locator('#quick-notes').fill('Call back after measuring')
+ page.get_by_role('button',name='Save lead',exact=True).click()
+ page.get_by_role('heading',name='Kitchen inquiry').wait_for()
+ assert 'New inquiry' in page.locator('#view').inner_text()
+ page.locator('[data-action="nav"][data-view="crm"]').click()
+ page.get_by_role('button',name='+ Quick lead',exact=True).click()
+ page.locator('#quick-existing').select_option(label='Synthetic phone caller · 555-0101')
+ page.locator('#quick-project').fill('Second inquiry')
+ page.get_by_role('button',name='Save lead',exact=True).click()
+ page.get_by_role('heading',name='Second inquiry').wait_for()
+ page.locator('[data-action="nav"][data-view="crm"]').click()
  page.get_by_text('Estimated opportunity values, not revenue.').wait_for()
  page.get_by_role('button',name='Clients',exact=True).click()
  page.get_by_role('button',name='+ New client',exact=True).click()
@@ -70,6 +84,6 @@ with sync_playwright() as p:
  assert page.locator('[data-action="nav"][data-view="crm"]').count()==0
  assert 'Synthetic Mobile Client' not in page.locator('#view').inner_text()
  assert not errors, errors
- print('PASS: mobile + desktop CRM navigation, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
+ print('PASS: mobile + desktop CRM navigation, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
  browser.close()
 server.shutdown()

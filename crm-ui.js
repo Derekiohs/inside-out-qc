@@ -68,7 +68,7 @@
     var top=head('CRM & sales',button('Refresh','crm-refresh')+button('Review settings','crm-settings'));
     if(gate())return top+gate();
     var tab=p.tab||'pipeline',sum=model.summary(leads(),today()),partial=state.data.truncated;
-    var html=top+'<div class="crm-metrics">'+metric('Open pipeline',currency(sum.pipelineCents))+metric('Proposals',currency(sum.proposalCents))+metric('Open opportunities',sum.activeCount)+metric('Follow-ups due',sum.overdueCount+sum.dueTodayCount)+'</div><p class="tiny muted">'+(partial?'Partial totals: the first 1,000 records per collection are loaded. ':'')+(sum.unknownValueCount?sum.unknownValueCount+' open opportunities have no estimate. ':'')+'Estimated opportunity values, not revenue.</p>'+listTabs(tab);
+    var html=top+button('+ Quick lead','crm-quick-lead',{},'primary block crm-quick-button')+'<div class="crm-metrics">'+metric('Open pipeline',currency(sum.pipelineCents))+metric('Proposals',currency(sum.proposalCents))+metric('Open opportunities',sum.activeCount)+metric('Follow-ups due',sum.overdueCount+sum.dueTodayCount)+'</div><p class="tiny muted">'+(partial?'Partial totals: the first 1,000 records per collection are loaded. ':'')+(sum.unknownValueCount?sum.unknownValueCount+' open opportunities have no estimate. ':'')+'Estimated opportunity values, not revenue.</p>'+listTabs(tab);
     if(partial)html+='<div class="card small">Some records are outside this initial view. Search and totals apply only to loaded records.</div>';
     if(tab==='clients'){html+=head('Clients',button('+ New client','crm-new-client',{},'primary'))+search()+'<div class="crm-grid">'+clients().slice().sort(function(a,b){return a.name.localeCompare(b.name);}).map(clientCard).join('')+'</div>';}
     else {
@@ -80,6 +80,19 @@
     return html+'<p class="empty" id="crm-no-matches" hidden>No matching records.</p>';
   }};
   function textInput(key,label,value,max,type){return '<label class="f" for="'+key+'">'+esc(label)+'</label><input class="input" id="'+key+'" type="'+(type||'text')+'" maxlength="'+max+'" value="'+esc(value||'')+'" autocomplete="off"/>';}
+  // One screen for an incoming call. No required estimate or address; save atomically.
+  IO.views.crmQuickLead={title:'Quick lead',nav:'crm',form:true,after:function(el){
+    ensure();var existing=el.querySelector('#quick-existing'),fresh=el.querySelector('#quick-new-fields');
+    if(existing&&fresh){var toggle=function(){fresh.hidden=!!existing.value;};existing.addEventListener('change',toggle);toggle();}
+  },render:function(){
+    if(gate())return gate();
+    var contact=clients().length?'<label class="f" for="quick-existing">Client</label><select class="input" id="quick-existing"><option value="">New caller</option>'+clients().slice().sort(function(a,b){return a.name.localeCompare(b.name);}).map(function(c){return option(c.id,c.name+(c.phone?' · '+c.phone:''),'');}).join('')+'</select>':'<input type="hidden" id="quick-existing" value=""/>';
+    return head('Quick lead')+'<form class="card crm-form crm-quick-form" onsubmit="return false">'+contact+
+      '<div id="quick-new-fields">'+textInput('quick-name','Caller name',null,150)+textInput('quick-phone','Phone number',null,40,'tel')+'<details class="crm-quick-details"><summary>Email and project address (optional)</summary>'+textInput('quick-email','Email',null,254,'email')+textInput('quick-address','Project address',null,300)+'</details></div>'+
+      textInput('quick-project','What are they calling about?',null,180)+'<label class="f" for="quick-notes">Call notes (optional)</label><textarea class="input" rows="3" id="quick-notes" maxlength="2000" placeholder="Scope, timing, budget or other details…"></textarea>'+
+      '<details class="crm-quick-details"><summary>Lead source, estimate and follow-up (optional)</summary><label class="f" for="quick-source">Lead source</label><select id="quick-source" class="input">'+model.SOURCES.map(function(src){return option(src,sources[src], 'other');}).join('')+'</select><label class="f" for="quick-value">Estimated project value ($)</label><input class="input" id="quick-value" inputmode="decimal" placeholder="Unknown"/>'+textInput('quick-follow','Next follow-up',null,10,'date')+'</details>'+
+      '<p class="small muted">Name and phone or email are required for a new caller. Everything else can be filled in later.</p>'+button('Save lead','crm-save-quick',{},'primary block crm-quick-button')+'</form>';
+  }};
   IO.views.crmClientForm={title:'Client',nav:'crm',form:true,after:ensure,render:function(p){
     if(gate())return gate();var c=p.id?client(p.id):null;if(p.id&&!c)return '<div class="empty">Client not found.</div>';
     return head(c?'Edit client':'New client')+'<form class="card crm-form" onsubmit="return false">'+textInput('crm-name','Client name',c?.name,150)+textInput('crm-email','Email',c?.email,254,'email')+textInput('crm-phone','Phone',c?.phone,40,'tel')+textInput('crm-address','Project / mailing address',c?.address,300)+'<p class="small muted">At least one contact method is required.</p>'+button('Save client','crm-save-client',{},'primary block')+'</form>';
@@ -120,6 +133,21 @@
   function cents(value){value=value.trim();if(!value)return null;if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(value))throw Error('Enter a dollar amount with up to two decimal places.');var parts=value.split('.');return Number(parts[0])*100+Number((parts[1]||'').padEnd(2,'0'));}
   IO.actions['crm-refresh']=function(){access();if(state.loading)return;state.data=null;state.error='';IO.render(true);return load();};
   IO.actions['crm-tab']=function(el){access();IO.go('crm',{tab:id(el,'tab')},{replace:true});};
+  IO.actions['crm-quick-lead']=function(){go('crmQuickLead',{clientId:IOStore.newId('c'),leadId:IOStore.newId('l')});};
+  IO.actions['crm-save-quick']=function(el){
+    access();if(el.disabled)return;
+    var p=IO.state.params,t=now(),existing=field('quick-existing'),c=null;
+    if(existing)mustClient(existing);
+    else{
+      c=model.client({id:p.clientId,name:field('quick-name'),email:field('quick-email'),phone:field('quick-phone'),address:field('quick-address'),createdAt:t,updatedAt:t});
+      var phone=function(n){return String(n||'').replace(/[^0-9]/g,'').replace(/^1(?=\d{10}$)/,'');};
+      var same=clients().find(function(x){return (c.phone&&phone(c.phone)&&phone(c.phone)===phone(x.phone))||(c.email&&c.email.toLowerCase()===x.email.toLowerCase());});
+      if(same){if(!root.confirm('This contact matches '+same.name+'. Use the existing client and save the new inquiry?'))return;existing=same.id;c=null;}
+    }
+    var l=model.lead({id:p.leadId,clientId:existing||c.id,name:field('quick-project').trim()||'New phone inquiry',scope:field('quick-notes'),source:field('quick-source'),stage:'new',estimatedCents:cents(field('quick-value')),followUp:field('quick-follow'),archived:false,createdAt:t,updatedAt:t});
+    var g=state.generation,view=IO.state.view,params=IO.state.params;
+    return finish(el,IOStore.crm.quickLead(c,l).then(function(result){if(g===state.generation&&allowed()&&IO.state.view===view&&IO.state.params===params)IO.go('crmLead',{id:l.id},{replace:true});return result;}),'Lead saved');
+  };
   IO.actions['crm-new-client']=function(){go('crmClientForm',{newId:IOStore.newId('c')});};
   IO.actions['crm-edit-client']=function(el){go('crmClientForm',{id:id(el,'client')});};
   IO.actions['crm-client']=function(el){go('crmClient',{id:id(el,'client')});};
