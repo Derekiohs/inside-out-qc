@@ -1,0 +1,30 @@
+/* Scoped IOHS inventory layout; deliberate spacing on mobile and desktop. */
+.inv-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.inv-header h2{margin:0}
+.inv-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.inv-stat{display:flex;flex-direction:column;gap:5px;padding:12px;margin:0}
+.inv-stat strong{font-size:24px;color:var(--orange-ink);font-variant-numeric:tabular-nums}
+.inv-tabs button{min-height:44px}
+.inv-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.inv-controls .btn{min-height:48px}
+.inv-sync{margin:10px 0}
+.inv-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.inv-card{margin:0}
+.inv-card-title{align-items:flex-start}
+.inv-card-title h3{margin:0;min-width:0}
+.inv-card-title .pill{flex-shrink:0}
+.inv-quantities,.inv-count-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.inv-quantities{margin:14px 0}
+.inv-qty{border:1px solid var(--line);background:#faf8f2;border-radius:10px;padding:10px;display:flex;align-items:flex-start;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+.inv-qty strong{font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}
+.inv-notes{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:6px}
+.inv-actions{margin-top:12px}
+.inv-actions .btn,.inv-form .btn{min-height:48px}
+.inv-form{max-width:720px}
+.inv-form .input{min-height:46px;margin-bottom:8px}
+.inv-form .btn{margin-top:14px}
+.inv-form p{margin-top:12px}
+@media(min-width:720px){
+  .inv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .inv-controls{grid-template-columns:180px minmax(0,1fr) 200px}
+}

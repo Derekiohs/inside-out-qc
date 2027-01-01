@@ -18,14 +18,16 @@
       { view: 'team', icon: '&#128101;', label: 'Team' },
       { view: 'calendar', icon: '&#128197;', label: 'Calendar' },
       { view: 'templates', icon: '&#9776;', label: 'Templates' },
+      { view: 'inventory', label: 'Inventory' },
       { view: 'settings', icon: '&#9881;', label: 'Settings' }
     ]
   };
+  NAV.supervisor = NAV.field.concat([{ view:'inventory', label:'Inventory' }]);
 
   // Four spacious owner destinations on phones; the remaining destinations
   // share one disclosure. Desktop keeps every destination directly visible.
-  var PRIMARY = ['overview', 'crm', 'jobs'];
-  var SECONDARY = ['calendar', 'flags', 'team', 'templates', 'settings'];
+  var SECONDARY = ['calendar', 'flags', 'team', 'inventory', 'templates', 'settings'];
+  var SUPERVISOR_SECONDARY = ['inventory', 'settings'];
   var ICONS = {
     overview:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
     crm:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M5.5 16a3.5 3.5 0 0 1 7 0M15 9h3m-3 4h3"/>',
@@ -34,6 +36,7 @@
     flags:'<path d="M5 21V4m0 1c5-4 9 4 14 0v11c-5 4-9-4-14 0"/>',
     team:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 5"/>',
     templates:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h6"/>',
+    inventory:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 5V3h8v2m-7 9h6m-3 0v3"/>',
     settings:'<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/>',
     today:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
     more:'<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>'
@@ -63,14 +66,16 @@
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
     var items = (NAV[role] || (role === 'supervisor' ? NAV.field : [])).filter(function(n) {
-      return n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm);
+      return (n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm)) && (n.view !== 'inventory' || (IOStore.mode === 'firebase' && IOStore.inventory));
     }).map(function(n) { return Object.assign({}, n, {count:n.badge ? n.badge() : 0}); });
     function button(n) {
       return '<button class="' + (cur === n.view ? 'active' : '') + '"' + (cur === n.view ? ' aria-current="page"' : '') + ' data-action="nav" data-view="' + n.view + '">' +
         navIcon(n.view) + '<span class="nav-label">' + n.label + '</span>' + badge(n.count) + '</button>';
     }
-    var primary = role === 'owner' ? items.filter(function(n){return PRIMARY.includes(n.view);}) : items;
-    var secondary = role === 'owner' ? SECONDARY.map(function(v){return items.find(function(n){return n.view === v;});}).filter(Boolean) : [];
+    var hasInventory=items.some(function(n){return n.view==='inventory';});
+    var secondaryKeys=role==='owner'?SECONDARY:role==='supervisor'&&hasInventory?SUPERVISOR_SECONDARY:[];
+    var primary = items.filter(function(n){return !secondaryKeys.includes(n.view);});
+    var secondary = secondaryKeys.map(function(v){return items.find(function(n){return n.view === v;});}).filter(Boolean);
     var activeMore = secondary.some(function(n){return n.view === cur;});
     var more = secondary.length ? '<button class="nav-more' + (activeMore ? ' active' : '') + '" data-action="nav-more" aria-expanded="false" aria-controls="nav-overflow">' +
       navIcon('more') + '<span class="nav-label">More</span>' + badge(secondary.reduce(function(sum,n){return sum+n.count;},0)) + '</button>' +
@@ -86,7 +91,7 @@
         if (next) next.focus({preventScroll:true});
       }
     }
-    setMenu(role === 'owner' && menuOpen);
+    setMenu((role === 'owner' || role === 'supervisor') && menuOpen);
     var sync = document.getElementById('sync');
     sync.className = 'sync' + (IOStore.pending || !navigator.onLine ? ' warn' : '');
     sync.textContent = !navigator.onLine ? 'Offline' : IOStore.pending ? IOStore.pending + ' uploading' : IOStore.mode === 'firebase' ? 'Synced' : 'Local';
@@ -95,7 +100,9 @@
   IO.actions.nav = function (el) {
     var fromMore = menuOpen && !!el.closest('#nav-overflow');
     setMenu(false);
-    IO.go(el.getAttribute('data-view'), {}, { root: true });
+    var destination=el.getAttribute('data-view');
+    if(destination==='inventory')root.IOInventoryUI?.enter();
+    IO.go(destination, {}, { root: true });
     if (fromMore) document.getElementById('view').focus({preventScroll:true});
   };
   document.addEventListener('keydown', function(e) {
@@ -246,6 +253,7 @@
   };
   IO.actions['app-reload']=function(){
     if(!navigator.onLine){IO.toast('Connect to the internet before refreshing.',true);return;}
+    if(root.IOInventoryUI?.saving()){IO.toast('Wait for the inventory save to finish before refreshing.',true);return;}
     if(IOStore.pending||IOStore.legacyPending){IO.toast('Wait until pending uploads have finished before refreshing.',true);return;}
     var sheet=document.getElementById('sheet');
     if(sheet&&!sheet.hidden){IO.toast('Close the open panel and save any changes first.',true);return;}

@@ -9,6 +9,8 @@ mock=r'''// Test fixture only; no real credentials or live data.
  var now=Date.now(), clients=[{id:'c-sample',name:'Example Customer',email:'example@example.invalid',phone:'555-0100',address:'Example neighborhood',createdAt:now,updatedAt:now,reviewRequestedAt:null,_version:'v1'}],leads=[],settings={link:'',_version:null};
  IOStore.init=function(){IOStore.mode='firebase';IOStore.user={uid:'test',role:'owner'};IOStore.jobsReady=true;return Promise.resolve();};
  IOStore.teamDirectory=()=>Promise.resolve([]);
+ var inventory=[];
+ IOStore.inventory={load:()=>Promise.resolve(clone({items:inventory,truncated:false})),save:r=>Promise.resolve().then(()=>{const id=r.id;const normalized=IOInventoryStore.normalize(r);update(inventory,{...normalized,id,updatedAt:new Date().toISOString()});return id;})};
  function clone(x){return JSON.parse(JSON.stringify(x));}
  function update(a,r){var i=a.findIndex(x=>x.id===r.id);r._version='v'+Date.now();if(i<0)a.push(clone(r));else a[i]=clone(r);return Promise.resolve();}
  IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),quickLead:(c,l)=>Promise.resolve().then(()=>{if(c)update(clients,c);return update(leads,l)}),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
@@ -43,7 +45,7 @@ with sync_playwright() as p:
   assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
   more.click()
   assert overflow.is_visible() and more.get_attribute('aria-expanded')=='true'
-  assert overflow.locator('button:visible').count()==5
+  assert overflow.locator('button:visible').count()==6
   assert all(v.bounding_box()['height']>=44 for v in overflow.locator('button').all())
   panel=overflow.bounding_box()
   assert panel['x']>=0 and panel['x']+panel['width']<=width and panel['y']>=0
@@ -63,7 +65,7 @@ with sync_playwright() as p:
  page.locator('#title').click()
  assert not overflow.is_visible()
  page.screenshot(path='/tmp/iohs-nav-closed.png')
- for dest in ('calendar','flags','team','templates','settings'):
+ for dest in ('calendar','flags','team','inventory','templates','settings'):
   more.click()
   overflow.locator('[data-view="'+dest+'"]').click()
   assert not overflow.is_visible()
@@ -124,7 +126,7 @@ with sync_playwright() as p:
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile horizontal page overflow'
  page.set_viewport_size({'width':1440,'height':900})
  assert not more.is_visible()
- assert page.locator('#nav button:visible').count()==8
+ assert page.locator('#nav button:visible').count()==9
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Desktop horizontal page overflow'
  page.locator('[data-view="settings"]').click()
  page.get_by_role('button',name='Check for update').click()
@@ -138,11 +140,59 @@ with sync_playwright() as p:
  assert page.locator('[data-action="nav"][data-view="crm"]').count()==0
  page.set_viewport_size({'width':320,'height':700})
  assert page.locator('#nav button:visible').count()==4 and not more.count()
+ assert not page.locator('[data-view="inventory"]').count()
  assert not page.locator('[data-view="team"]').count()
  page.evaluate("IOStore.user={uid:'supervisor',role:'supervisor'};IO.boot()")
- assert page.locator('#nav button:visible').count()==4 and not more.count()
+ assert page.locator('#nav button:visible').count()==4 and more.count()==1
+ more.click()
+ assert overflow.locator('[data-view="inventory"]').is_visible()
+ assert overflow.locator('[data-view="settings"]').is_visible()
+ overflow.locator('[data-view="inventory"]').click()
+ page.get_by_role('button',name='+ Add item',exact=True).click()
+ page.locator('#inv-name').fill('Synthetic drill')
+ page.locator('#inv-model').fill('EXAMPLE-01')
+ page.locator('#inv-truckQty').fill('1')
+ page.locator('#inv-truckMin').fill('2')
+ page.locator('#inv-trailerQty').fill('3')
+ page.locator('#inv-trailerSpot').fill('Shelf A')
+ page.get_by_role('button',name='Save item',exact=True).click()
+ page.get_by_role('heading',name='Synthetic drill').wait_for()
+ assert 'Restock 1' in page.locator('.inv-card').inner_text()
+ page.get_by_role('button',name='Transfer',exact=True).click()
+ page.locator('#inv-from').select_option('trailer')
+ page.locator('#inv-amount').fill('1')
+ page.get_by_role('button',name='Confirm transfer',exact=True).click()
+ page.get_by_role('heading',name='Synthetic drill').wait_for()
+ assert page.locator('.inv-qty strong').all_text_contents()==['2','2']
+ assert 'Restock 1' not in page.locator('.inv-card').inner_text()
+ page.locator('#inv-search').fill('no match')
+ assert not page.locator('.inv-card').is_visible()
+ page.locator('#inv-search').fill('')
+ assert page.locator('.inv-card').is_visible()
+ page.set_viewport_size({'width':390,'height':844})
+ page.screenshot(path='/tmp/iohs-inventory-preview.png')
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+ page.get_by_role('button',name='Update counts',exact=True).click()
+ page.locator('#inv-truckQty').fill('0')
+ page.locator('#inv-trailerQty').fill('0')
+ page.get_by_role('button',name='Save item',exact=True).click()
+ page.get_by_role('heading',name='Synthetic drill').wait_for()
+ page.get_by_role('button',name='Update counts',exact=True).click()
+ page.get_by_role('button',name='Archive empty item',exact=True).click()
+ page.locator('#inv-filter').wait_for()
+ page.locator('#inv-filter').select_option('archived')
+ page.get_by_role('heading',name='Synthetic drill').wait_for()
+ page.get_by_role('button',name='Restore',exact=True).click()
+ page.locator('#inv-filter').wait_for()
+ page.locator('#inv-filter').select_option('active')
+ page.get_by_role('heading',name='Synthetic drill').wait_for()
+ page.evaluate("IOStore.user={uid:'field',role:'field'};IOInventoryUI.reset(); IO.boot()")
+ assert page.locator('[data-view="inventory"]').count()==0
+ page.evaluate("IO.go('inventory',{}, {root:true})")
+ assert 'available to the owner and field supervisor' in page.locator('#view').inner_text()
+ assert 'Synthetic drill' not in page.locator('#view').inner_text()
  assert 'Synthetic Mobile Client' not in page.locator('#view').inner_text()
  assert not errors, errors
- print('PASS: mobile + desktop CRM navigation, native call/text/email links, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
+ print('PASS: mobile + desktop CRM navigation, native call/text/email links, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation, inventory add/count/transfer/search/archive/restore.')
  browser.close()
 server.shutdown()

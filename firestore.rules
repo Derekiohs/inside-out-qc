@@ -5,6 +5,9 @@ rules_version = '2';
 // correction step id, qcLastReviewId string, qcCloseout {uid, signedAt}.
 // Review entry: decision, token, photoPath, reason, owner uid, server timestamp.
 // Legacy closed projects remain readable but have no verified sign-off record.
+// inventoryItems/{id}: bounded name/model/category/condition, nonnegative integer truck/trailer counts and minimums,
+// bounded storage spots/notes, archived boolean, immutable creator UID/createdAt, last editor UID/server updatedAt.
+// Active owner/supervisors manage company equipment; no client or personal data.
 // Draft: validate in the emulator and review before deploying.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -322,6 +325,37 @@ service cloud.firestore {
       allow read: if crmOwner(uid);
       allow create: if crmOwner(uid) && crmValidSettings(request.resource.data) && crmNew(request.resource.data);
       allow update: if crmOwner(uid) && crmValidSettings(request.resource.data) && crmExisting(request.resource.data);
+      allow delete: if false;
+    }
+    // Company equipment only; no customer data. Shared by active owner/supervisors.
+    // One item has two counts, two target minimums and two storage spots.
+    // Creator/time immutable; last editor/time bound to authenticated request.
+    function inventoryManager() { return owner() || supervisor(); }
+    function inventoryQty(n) { return n is int && n >= 0 && n <= 99999; }
+    function inventoryValid(d) {
+      let keys = ['name','model','category','condition','truckQty','trailerQty','truckMin','trailerMin',
+        'truckSpot','trailerSpot','notes','archived','createdBy','updatedBy','createdAt','updatedAt'];
+      return d.keys().hasAll(keys) && d.keys().hasOnly(keys)
+        && crmText(d.name,120) && d.name.size() > 0 && crmText(d.model,100)
+        && d.category in ['power','hand','qc','safety','consumables','other']
+        && d.condition in ['ready','service','damaged']
+        && inventoryQty(d.truckQty) && inventoryQty(d.trailerQty)
+        && inventoryQty(d.truckMin) && inventoryQty(d.trailerMin)
+        && crmText(d.truckSpot,100) && crmText(d.trailerSpot,100) && crmText(d.notes,500)
+        && d.archived is bool && (!d.archived || (d.truckQty == 0 && d.trailerQty == 0))
+        && crmText(d.createdBy,128) && d.createdBy.size() > 0
+        && crmText(d.updatedBy,128) && d.updatedBy == request.auth.uid
+        && crmTimes(d);
+    }
+    match /inventoryItems/{id} {
+      allow read: if inventoryManager();
+      allow create: if inventoryManager() && crmId(id) && inventoryValid(request.resource.data)
+        && crmNew(request.resource.data) && request.resource.data.createdBy == request.auth.uid
+        && !request.resource.data.archived;
+      allow update: if inventoryManager() && crmId(id) && inventoryValid(request.resource.data)
+        && crmExisting(request.resource.data) && request.resource.data.createdBy == resource.data.createdBy
+        && ((!resource.data.archived && !request.resource.data.archived) || request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['archived','updatedBy','updatedAt']));
       allow delete: if false;
     }
     // Everything else is denied by default. Comprehensive proof validation and append-only review history remain follow-up work.

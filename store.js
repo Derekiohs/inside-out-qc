@@ -31,6 +31,7 @@
   function clearSessionData() {
     sessionVersion++;
     if (root.IOCRMUI) root.IOCRMUI.reset();
+    if (root.IOInventoryUI) root.IOInventoryUI.reset();
     Object.keys(objectUrls).forEach(function (key) { URL.revokeObjectURL(objectUrls[key].url); });
     objectUrls = {};
     cache = { jobs: [], templates: [], settings: Object.assign({}, DEFAULT_SETTINGS) };
@@ -656,6 +657,18 @@
       }};
     },
     fetch: function (url, opts) { return root.fetch(url, opts); }
+  });
+
+  if (root.IOInventoryStore) api.inventory = root.IOInventoryStore.create({
+    session: function () {
+      if (!fb || api.mode !== 'firebase' || !manageJobs() || !remoteUser() || !fb.auth.currentUser) return null;
+      var uid = remoteUser(), role = api.user.role, version = sessionVersion, user = fb.auth.currentUser;
+      function valid() { return version === sessionVersion && manageJobs() && remoteUser() === uid && api.user.role === role && fb.auth.currentUser === user && user.uid === uid; }
+      return {uid:uid,role:role,projectId:fb.conf.firebase.projectId,valid:valid,getToken:function () {
+        return valid() ? user.getIdToken() : denied();
+      }};
+    },
+    fetch:function(url,opts){return root.fetch(url,opts);}
   });
 
   setInterval(function () { api.flushUploads(); }, 60 * 1000);
