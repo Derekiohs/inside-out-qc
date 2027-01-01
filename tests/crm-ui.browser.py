@@ -50,8 +50,12 @@ with sync_playwright() as p:
  page.get_by_role('button',name='+ New client',exact=True).click()
  page.locator('#crm-name').fill('Synthetic Mobile Client')
  page.locator('#crm-email').fill('mobile@example.invalid')
+ page.locator('#crm-phone').fill('+1 (555) 010-0123')
  page.get_by_role('button',name='Save client',exact=True).click()
  page.get_by_role('heading',name='Synthetic Mobile Client').wait_for()
+ assert page.get_by_role('link',name='Call Synthetic Mobile Client').get_attribute('href')=='tel:+15550100123'
+ assert page.get_by_role('link',name='Text Synthetic Mobile Client').get_attribute('href')=='sms:+15550100123'
+ assert page.get_by_role('link',name='Email Synthetic Mobile Client').get_attribute('href')=='mailto:mobile@example.invalid'
  page.get_by_role('button',name='+ New opportunity',exact=True).click()
  page.locator('#crm-name').fill('Synthetic renovation')
  page.locator('#crm-value').fill('250000')
@@ -80,10 +84,18 @@ with sync_playwright() as p:
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile horizontal page overflow'
  page.set_viewport_size({'width':1440,'height':900})
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Desktop horizontal page overflow'
+ page.locator('[data-view="settings"]').click()
+ page.get_by_role('button',name='Check for update').click()
+ page.locator('#app-update').wait_for()
+ page.evaluate("IOStore.pending=1")
+ page.get_by_role('button',name='Refresh app').click()
+ page.get_by_text('Wait until pending uploads have finished before refreshing.',exact=True).wait_for()
+ assert page.locator('#app-update').is_visible()
+ page.evaluate("IOStore.pending=0")
  page.evaluate("IOStore.user={uid:'field',role:'field'}; IOCRMUI.reset();IO.boot()")
  assert page.locator('[data-action="nav"][data-view="crm"]').count()==0
  assert 'Synthetic Mobile Client' not in page.locator('#view').inner_text()
  assert not errors, errors
- print('PASS: mobile + desktop CRM navigation, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
+ print('PASS: mobile + desktop CRM navigation, native call/text/email links, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
  browser.close()
 server.shutdown()
