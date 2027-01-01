@@ -8,6 +8,7 @@
       { view: 'today', icon: '&#9745;', label: 'Today' },
       { view: 'calendar', icon: '&#128197;', label: 'Week' },
       { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
+      { view: 'inventory', icon: '&#9638;', label: 'Inventory' },
       { view: 'settings', icon: '&#9881;', label: 'Settings' }
     ],
     owner: [
@@ -15,6 +16,7 @@
       { view: 'crm', icon: '&#128196;', label: 'CRM' },
       { view: 'flags', icon: '&#9873;', label: 'Flags', badge: function () { return IOJobs.flags(IOStore.jobs(), Date.now()).length; } },
       { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
+      { view: 'inventory', icon: '&#9638;', label: 'Inventory' },
       { view: 'team', icon: '&#128101;', label: 'Team' },
       { view: 'calendar', icon: '&#128197;', label: 'Calendar' },
       { view: 'templates', icon: '&#9776;', label: 'Templates' },
@@ -25,7 +27,7 @@
   // Four spacious owner destinations on phones; the remaining destinations
   // share one disclosure. Desktop keeps every destination directly visible.
   var PRIMARY = ['overview', 'crm', 'jobs'];
-  var SECONDARY = ['calendar', 'flags', 'team', 'templates', 'settings'];
+  var SECONDARY = ['calendar', 'flags', 'team', 'inventory', 'templates', 'settings'];
   var ICONS = {
     overview:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
     crm:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M5.5 16a3.5 3.5 0 0 1 7 0M15 9h3m-3 4h3"/>',
@@ -36,6 +38,7 @@
     templates:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h6"/>',
     settings:'<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/>',
     today:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
+    inventory:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M9 10v3h6v-3"/>',
     more:'<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>'
   };
   function navIcon(name) {
@@ -63,7 +66,7 @@
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
     var items = (NAV[role] || (role === 'supervisor' ? NAV.field : [])).filter(function(n) {
-      return n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm);
+      return (n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm)) && (n.view !== 'inventory' || (IOStore.mode === 'firebase' && (role === 'owner' || role === 'supervisor') && IOStore.inventorySession));
     }).map(function(n) { return Object.assign({}, n, {count:n.badge ? n.badge() : 0}); });
     function button(n) {
       return '<button class="' + (cur === n.view ? 'active' : '') + '"' + (cur === n.view ? ' aria-current="page"' : '') + ' data-action="nav" data-view="' + n.view + '">' +
@@ -265,6 +268,7 @@
     root.addEventListener('online',function(){checkUpdate(false).catch(function(){});});
   }
 })(window);
+
 
 
 
