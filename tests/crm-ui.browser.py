@@ -8,6 +8,7 @@ mock=r'''// Test fixture only; no real credentials or live data.
 (function(){
  var now=Date.now(), clients=[{id:'c-sample',name:'Example Customer',email:'example@example.invalid',phone:'555-0100',address:'Example neighborhood',createdAt:now,updatedAt:now,reviewRequestedAt:null,_version:'v1'}],leads=[],settings={link:'',_version:null};
  IOStore.init=function(){IOStore.mode='firebase';IOStore.user={uid:'test',role:'owner'};IOStore.jobsReady=true;return Promise.resolve();};
+ IOStore.teamDirectory=()=>Promise.resolve([]);
  function clone(x){return JSON.parse(JSON.stringify(x));}
  function update(a,r){var i=a.findIndex(x=>x.id===r.id);r._version='v'+Date.now();if(i<0)a.push(clone(r));else a[i]=clone(r);return Promise.resolve();}
  IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),quickLead:(c,l)=>Promise.resolve().then(()=>{if(c)update(clients,c);return update(leads,l)}),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
@@ -30,6 +31,45 @@ with sync_playwright() as p:
  errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
  page.on('dialog',lambda dialog:dialog.accept())
  page.goto(url)
+ # Verify four equal-width owner destinations, no horizontal scrolling, and all
+ # former destinations accessible on phone. Data remains synthetic.
+ more=page.locator('[data-action="nav-more"]')
+ overflow=page.locator('#nav-overflow')
+ for width in (320, 375, 390, 430, 768):
+  page.set_viewport_size({'width':width,'height':844})
+  visible=page.locator('#nav button:visible')
+  assert visible.count()==4, (width, visible.count())
+  assert all(v.bounding_box()['width']>=44 and v.bounding_box()['height']>=44 for v in visible.all())
+  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
+  more.click()
+  assert overflow.is_visible() and more.get_attribute('aria-expanded')=='true'
+  assert overflow.locator('button:visible').count()==5
+  assert all(v.bounding_box()['height']>=44 for v in overflow.locator('button').all())
+  panel=overflow.bounding_box()
+  assert panel['x']>=0 and panel['x']+panel['width']<=width and panel['y']>=0
+  page.keyboard.press('Escape')
+  assert not overflow.is_visible()
+  assert more.get_attribute('aria-expanded')=='false'
+ page.set_viewport_size({'width':390,'height':844})
+ page.evaluate("window.originalFlags=IOJobs.flags;IOJobs.flags=()=>[{},{}];IO.renderNav()")
+ assert more.locator('.badge').inner_text()=='2'
+ more.click()
+ assert overflow.locator('[data-view="flags"] .badge').inner_text()=='2'
+ page.evaluate('IO.renderNav()')
+ assert overflow.is_visible()
+ page.evaluate('IOJobs.flags=window.originalFlags;IO.renderNav()')
+ assert overflow.is_visible()
+ page.screenshot(path='/tmp/iohs-nav-menu.png')
+ page.locator('#title').click()
+ assert not overflow.is_visible()
+ page.screenshot(path='/tmp/iohs-nav-closed.png')
+ for dest in ('calendar','flags','team','templates','settings'):
+  more.click()
+  overflow.locator('[data-view="'+dest+'"]').click()
+  assert not overflow.is_visible()
+  assert more.get_attribute('class').find('active')>=0
+  assert page.locator('#view').get_attribute('data-screen')==dest, (dest,page.locator('#view').get_attribute('data-screen'),errors)
+ page.locator('[data-view="overview"]').click()
  page.get_by_role('button',name='+ Quick lead',exact=True).click()
  page.locator('#quick-name').fill('Synthetic phone caller')
  page.locator('#quick-phone').fill('555-0101')
@@ -83,6 +123,8 @@ with sync_playwright() as p:
  assert '$250,000' in page.locator('#view').inner_text()
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile horizontal page overflow'
  page.set_viewport_size({'width':1440,'height':900})
+ assert not more.is_visible()
+ assert page.locator('#nav button:visible').count()==8
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Desktop horizontal page overflow'
  page.locator('[data-view="settings"]').click()
  page.get_by_role('button',name='Check for update').click()
@@ -94,6 +136,11 @@ with sync_playwright() as p:
  page.evaluate("IOStore.pending=0")
  page.evaluate("IOStore.user={uid:'field',role:'field'}; IOCRMUI.reset();IO.boot()")
  assert page.locator('[data-action="nav"][data-view="crm"]').count()==0
+ page.set_viewport_size({'width':320,'height':700})
+ assert page.locator('#nav button:visible').count()==4 and not more.count()
+ assert not page.locator('[data-view="team"]').count()
+ page.evaluate("IOStore.user={uid:'supervisor',role:'supervisor'};IO.boot()")
+ assert page.locator('#nav button:visible').count()==4 and not more.count()
  assert 'Synthetic Mobile Client' not in page.locator('#view').inner_text()
  assert not errors, errors
  print('PASS: mobile + desktop CRM navigation, native call/text/email links, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')

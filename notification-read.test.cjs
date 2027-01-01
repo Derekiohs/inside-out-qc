@@ -158,6 +158,6 @@ test('overview displays five recent alerts initially, loads more on demand and r
  await tick();await tick();const html=root.IOPush.notificationsHtml();
  assert.equal((html.match(/data-action="alerts-delete"/g)||[]).length,5);assert.match(html,/Show more/);
  IO.actions['alerts-more']();assert.equal((root.IOPush.notificationsHtml().match(/data-action="alerts-delete"/g)||[]).length,7);
- IO.renderNav();assert.match(nav.innerHTML,/data-view="overview">[\s\S]*?Overview<span class="badge">7<\/span>/);
- assert.doesNotMatch(nav.innerHTML,/data-view="settings">[\s\S]*?Settings<span class="badge">/);
+ IO.renderNav();assert.match(nav.innerHTML,/data-view="overview">[\s\S]*?Overview<\/span><span class="badge">7<\/span>/);
+ assert.doesNotMatch(nav.innerHTML,/data-view="settings">[\s\S]*?Settings<\/span><span class="badge">/);
 });
