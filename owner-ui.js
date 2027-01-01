@@ -278,7 +278,7 @@
         '<dt>Data</dt><dd>' + (IOStore.mode === 'firebase' ? 'Shared (Firebase), syncs live' : 'Local only: this device. See README to share between phones.') + '</dd>' +
         '<dt>Uploads waiting</dt><dd>' + IOStore.pending + '</dd></dl>' +
         '<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="app-check-update">Check for update</button><button class="btn" data-action="sign-out">Log out</button></div></div>' +
-        '<div style="text-align:center;margin-top:20px"><img src="logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC · build 39</p></div>';
+        '<div style="text-align:center;margin-top:20px"><img src="logo-color.png" alt="Inside Out Home Solutions LLC" style="width:200px;height:auto"/><p class="tiny">Inside Out QC · build 40</p></div>';
     }
   };
   // Local mode: the owner sets the logins kept on this device

@@ -20,7 +20,7 @@ function harness(){
 test('fresh app shell precache bypasses stale HTTP cache and activates without clearing other app caches',async()=>{
  const h=harness();await h.event('install');const req=h.calls.find(x=>x[0]==='precache')[1];
  assert.ok(req.some(x=>x.url==='./crm-ui.js'));assert.ok(req.every(x=>x.opts.cache==='reload'));
- await h.event('activate');assert.deepEqual(h.calls.filter(x=>x[0]==='delete').map(x=>x[1]),['io-shell-v38']);assert.ok(h.calls.some(x=>x[0]==='claim'));
+ await h.event('activate');assert.deepEqual(h.calls.filter(x=>x[0]==='delete').map(x=>x[1]),['io-shell-v38','io-shell-v39']);assert.ok(h.calls.some(x=>x[0]==='claim'));
 });
 test('same-origin shell uses a fresh network response; offline navigation falls back to cached shell, not fake JavaScript',async()=>{
  const h=harness();assert.equal(await h.request('https://example.invalid/inside-out-qc/'),h.response);

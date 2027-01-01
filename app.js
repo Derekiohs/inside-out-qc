@@ -22,26 +22,89 @@
     ]
   };
 
+  // Four spacious owner destinations on phones; the remaining destinations
+  // share one disclosure. Desktop keeps every destination directly visible.
+  var PRIMARY = ['overview', 'crm', 'jobs'];
+  var SECONDARY = ['calendar', 'flags', 'team', 'templates', 'settings'];
+  var ICONS = {
+    overview:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
+    crm:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M5.5 16a3.5 3.5 0 0 1 7 0M15 9h3m-3 4h3"/>',
+    jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M9 6V3h6v3M3 12h18m-11 0v2h4v-2"/>',
+    calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 4h2m4 0h2m4 0h1"/>',
+    flags:'<path d="M5 21V4m0 1c5-4 9 4 14 0v11c-5 4-9-4-14 0"/>',
+    team:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 5"/>',
+    templates:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h6"/>',
+    settings:'<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/>',
+    today:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
+    more:'<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>'
+  };
+  function navIcon(name) {
+    return '<span class="ni" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + ICONS[name] + '</svg></span>';
+  }
+  function badge(n) {
+    return n ? '<span class="badge">' + (n > 99 ? '99+' : n) + '</span>' : '';
+  }
+  var menuOpen = false;
+  function setMenu(open, restoreFocus) {
+    var nav = document.getElementById('nav'), trigger = nav.querySelector?.('[data-action="nav-more"]');
+    menuOpen = !!open && !!trigger;
+    nav.classList?.toggle('menu-open', menuOpen);
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', String(menuOpen));
+      if (restoreFocus) trigger.focus();
+    }
+  }
   IO.renderNav = function () {
     var nav = document.getElementById('nav'), role = IO.role();
     document.getElementById('app').classList.toggle('signed-in', !!role);
     document.getElementById('view').dataset.screen = IO.state.view || '';
-    if (!role) { nav.hidden = true; return; }
+    if (!role) { setMenu(false); nav.hidden = true; return; }
     var cur = (IO.views[IO.state.view] || {}).nav;
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
-    var oldInner = nav.querySelector?.('.nav-inner'), scroll = oldInner ? oldInner.scrollLeft : 0;
-    nav.innerHTML = '<div class="nav-brand"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span>Quality control</span></div><div class="nav-inner' + (role === 'owner' && IOStore.mode === 'firebase' && IOStore.crm ? ' crm-owner-nav' : '') + '">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).filter(function(n) { return n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm); }).map(function (n) {
-      var b = n.badge ? n.badge() : 0;
+    var items = (NAV[role] || (role === 'supervisor' ? NAV.field : [])).filter(function(n) {
+      return n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm);
+    }).map(function(n) { return Object.assign({}, n, {count:n.badge ? n.badge() : 0}); });
+    function button(n) {
       return '<button class="' + (cur === n.view ? 'active' : '') + '"' + (cur === n.view ? ' aria-current="page"' : '') + ' data-action="nav" data-view="' + n.view + '">' +
-        '<span class="ni">' + n.icon + '</span>' + n.label + (b ? '<span class="badge">' + b + '</span>' : '') + '</button>';
-    }).join('') + '</div>';
-    var inner = nav.querySelector?.('.nav-inner'); if (inner) inner.scrollLeft = scroll;
+        navIcon(n.view) + '<span class="nav-label">' + n.label + '</span>' + badge(n.count) + '</button>';
+    }
+    var primary = role === 'owner' ? items.filter(function(n){return PRIMARY.includes(n.view);}) : items;
+    var secondary = role === 'owner' ? SECONDARY.map(function(v){return items.find(function(n){return n.view === v;});}).filter(Boolean) : [];
+    var activeMore = secondary.some(function(n){return n.view === cur;});
+    var more = secondary.length ? '<button class="nav-more' + (activeMore ? ' active' : '') + '" data-action="nav-more" aria-expanded="false" aria-controls="nav-overflow">' +
+      navIcon('more') + '<span class="nav-label">More</span>' + badge(secondary.reduce(function(sum,n){return sum+n.count;},0)) + '</button>' +
+      '<div id="nav-overflow" class="nav-overflow" role="group" aria-label="More navigation">' + secondary.map(button).join('') + '</div>' : '';
+    var html = '<div class="nav-brand"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span>Quality control</span></div><div class="nav-inner">' + primary.map(button).join('') + more + '</div>';
+    // Background sync should not close the disclosure or steal a focused control.
+    if (nav._ioNavHtml !== html) {
+      var focused = document.activeElement, focusView = focused?.getAttribute('data-view'), focusMore = focused?.getAttribute('data-action') === 'nav-more';
+      var restore = focused && nav.contains?.(focused);
+      nav.innerHTML = html; nav._ioNavHtml = html;
+      if (restore) {
+        var next = nav.querySelector(focusMore ? '[data-action="nav-more"]' : '[data-view="' + focusView + '"]');
+        if (next) next.focus({preventScroll:true});
+      }
+    }
+    setMenu(role === 'owner' && menuOpen);
     var sync = document.getElementById('sync');
     sync.className = 'sync' + (IOStore.pending || !navigator.onLine ? ' warn' : '');
     sync.textContent = !navigator.onLine ? 'Offline' : IOStore.pending ? IOStore.pending + ' uploading' : IOStore.mode === 'firebase' ? 'Synced' : 'Local';
   };
-  IO.actions.nav = function (el) { IO.go(el.getAttribute('data-view'), {}, { root: true }); };
+  IO.actions['nav-more'] = function () { setMenu(!menuOpen); };
+  IO.actions.nav = function (el) {
+    var fromMore = menuOpen && !!el.closest('#nav-overflow');
+    setMenu(false);
+    IO.go(el.getAttribute('data-view'), {}, { root: true });
+    if (fromMore) document.getElementById('view').focus({preventScroll:true});
+  };
+  document.addEventListener('keydown', function(e) {
+    if (menuOpen && e.key === 'Escape') { e.preventDefault(); setMenu(false, true); }
+  });
+  if (window.matchMedia) {
+    var desktopNav = window.matchMedia('(min-width:960px)');
+    desktopNav.addEventListener?.('change', function() { setMenu(false); });
+  }
   IO.actions.back = function () { IO.back(); };
 
   // ── Sign-in ───────────────────────────────────────────────────────────────
@@ -114,6 +177,7 @@
 
   // ── Tap and change handling (one listener for the whole app) ──────────────
   document.addEventListener('click', function (e) {
+    if (menuOpen && !e.target.closest('#nav')) setMenu(false);
     var el = e.target.closest('[data-action]');
     if (!el) {
       if (e.target.id === 'sheet') IO.closeSheet(); // tap outside the sheet
