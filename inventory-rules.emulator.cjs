@@ -1,0 +1,67 @@
+/* Run against a local Firestore emulator with @firebase/rules-unit-testing and firebase installed.
+   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node inventory-rules.emulator.cjs */
+const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { doc, collection, setDoc, getDoc, getDocs, query, where, updateDoc, deleteDoc, serverTimestamp, writeBatch, Timestamp } = require('firebase/firestore');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+(async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-iohs-inventory',firestore:{rules:fs.readFileSync(__dirname+'/firestore.rules','utf8')}});
+ try{
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();for(const [uid,role,active] of [['pm','owner',true],['david','supervisor',true],['other','supervisor',true],['field','field',true],['inactive','supervisor',false]]) await setDoc(doc(db,'staff',uid),{role,active,name:uid});});
+  const db=uid=>env.authenticatedContext(uid).firestore();
+  const pm=db('pm'), david=db('david'), other=db('other'), field=db('field'), inactive=db('inactive'), anon=env.unauthenticatedContext().firestore();
+  const item=(d,id)=>doc(d,'inventoryItems',id), photo=(d,id)=>doc(d,'inventoryPhotos',id);
+  const fresh=(uid,override={})=>({name:'Impact driver',location:'truck',type:'tool',qty:1,minQty:0,condition:'good',serial:'',notes:'',assignedUid:uid,createdBy:uid,updatedBy:uid,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),lastCheckedAt:null,checkedBy:'',archived:false,replenishment:false,hasPhoto:false,...override});
+  const patch=(uid,override={})=>({updatedAt:serverTimestamp(),updatedBy:uid,...override});
+  await assertSucceeds(setDoc(item(david,'one'),fresh('david')));
+  await assertSucceeds(setDoc(item(pm,'assigned'),fresh('pm',{assignedUid:'david',type:'consumable',minQty:2})));
+  await assertSucceeds(setDoc(item(other,'other'),fresh('other')));
+  await assertFails(setDoc(item(david,'hijack'),fresh('david',{assignedUid:'other'})));
+  await assertFails(setDoc(item(pm,'inactive'),fresh('pm',{assignedUid:'inactive'})));
+  await assertFails(setDoc(item(field,'field'),fresh('field')));
+  await assertFails(setDoc(item(inactive,'inactive'),fresh('inactive')));
+  await assertFails(setDoc(item(anon,'anon'),fresh('anon')));
+  await assertSucceeds(getDoc(item(pm,'one')));
+  await assertSucceeds(getDocs(collection(pm,'inventoryItems')));
+  const result=await assertSucceeds(getDocs(query(collection(david,'inventoryItems'),where('assignedUid','==','david'))));assert.equal(result.size,2);
+  await assertFails(getDocs(collection(david,'inventoryItems')));
+  await assertFails(getDocs(collection(anon,'inventoryItems')));
+  for(const d of [other,field,inactive,anon])await assertFails(getDoc(item(d,'one')));
+  await assertSucceeds(updateDoc(item(david,'one'),patch('david',{qty:0,condition:'missing',notes:'Missing at count',lastCheckedAt:serverTimestamp(),checkedBy:'david'})));
+  await assertFails(updateDoc(item(other,'one'),patch('other',{qty:2})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{assignedUid:'other'})));
+  await assertFails(updateDoc(item(pm,'one'),patch('pm',{assignedUid:'other'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{createdBy:'other'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{createdAt:Timestamp.fromMillis(0)})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{name:'x'.repeat(121)})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{notes:'x'.repeat(1001)})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{qty:-1})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{qty:10000})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{qty:'1'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{condition:'bad-value'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{extra:'pollution'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{checkedBy:'other',lastCheckedAt:serverTimestamp()})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{updatedBy:'other'})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{updatedAt:Timestamp.fromMillis(0)})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{archived:true})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{replenishment:true})));
+  await assertSucceeds(updateDoc(item(david,'assigned'),patch('david',{replenishment:true})));
+  await assertSucceeds(updateDoc(item(pm,'assigned'),patch('pm',{replenishment:false})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{hasPhoto:true})));
+  const jpeg='data:image/jpeg;base64,'+'A'.repeat(90000);
+  await assertFails(setDoc(photo(david,'one'),{jpeg,updatedAt:serverTimestamp()}));
+  const b=writeBatch(david);b.update(item(david,'one'),patch('david',{hasPhoto:true}));b.set(photo(david,'one'),{jpeg,updatedAt:serverTimestamp()});await assertSucceeds(b.commit());
+  await assertSucceeds(getDoc(photo(david,'one')));await assertSucceeds(getDoc(photo(pm,'one')));
+  await assertFails(getDoc(photo(other,'one')));await assertFails(getDoc(photo(anon,'one')));await assertFails(getDocs(collection(pm,'inventoryPhotos')));
+  const bad=writeBatch(david);bad.update(item(david,'one'),patch('david',{hasPhoto:true}));bad.set(photo(david,'one'),{jpeg:'data:image/jpeg;base64,'+'A'.repeat(160001),updatedAt:serverTimestamp()});await assertFails(bad.commit());
+  const bad2=writeBatch(david);bad2.update(item(david,'one'),patch('david',{hasPhoto:true}));bad2.set(photo(david,'one'),{jpeg:'data:text/html;base64,AAAA',updatedAt:serverTimestamp()});await assertFails(bad2.commit());
+  await assertFails(deleteDoc(item(david,'one')));await assertFails(deleteDoc(item(pm,'one')));await assertFails(deleteDoc(photo(pm,'one')));
+  await assertSucceeds(updateDoc(item(pm,'one'),patch('pm',{archived:true})));
+  await assertFails(updateDoc(item(david,'one'),patch('david',{qty:2})));
+  await assertFails(updateDoc(item(pm,'one'),patch('pm',{archived:false,qty:2})));
+  await assertSucceeds(updateDoc(item(pm,'one'),patch('pm',{archived:false})));
+  await assertSucceeds(updateDoc(item(david,'one'),patch('david',{qty:1,condition:'good',lastCheckedAt:serverTimestamp(),checkedBy:'david'})));
+  console.log('PASS: inventory rules — owner and assigned supervisor access, filtered query, schema, timestamps, immutable identities, photo isolation and atomic write, archive and restock.');
+ }finally{await env.cleanup();}
+})().catch(e=>{console.error(e);process.exitCode=1});
