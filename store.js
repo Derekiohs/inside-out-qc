@@ -31,6 +31,7 @@
   function clearSessionData() {
     sessionVersion++;
     if (root.IOCRMUI) root.IOCRMUI.reset();
+    if (root.IOInventory) root.IOInventory.reset();
     Object.keys(objectUrls).forEach(function (key) { URL.revokeObjectURL(objectUrls[key].url); });
     objectUrls = {};
     cache = { jobs: [], templates: [], settings: Object.assign({}, DEFAULT_SETTINGS) };
@@ -643,6 +644,18 @@
     }
   };
 
+  // Inventory REST requests share verified membership, without exposing the
+  // Firebase object or placing inventory documents in the persistent QC cache.
+  api.inventorySession = function () {
+    if (!fb || api.mode !== 'firebase' || !manageJobs() || !remoteUser() || !fb.auth.currentUser) return null;
+    var uid = remoteUser(), version = sessionVersion, user = fb.auth.currentUser, role = api.user.role;
+    function valid() { return version === sessionVersion && manageJobs() && remoteUser() === uid &&
+      fb.auth.currentUser === user && user.uid === uid && api.user.role === role; }
+    return { uid: uid, role: role, projectId: fb.conf.firebase.projectId, valid: valid, getToken: function () {
+      if (!valid()) return denied(); return user.getIdToken();
+    }};
+  };
+
   // CRM requests use the existing verified staff session, but not the
   // persistent Firestore SDK cache used by the field QC workflow.
   if (root.IOCRMStore) api.crm = root.IOCRMStore.create({
@@ -661,4 +674,5 @@
   setInterval(function () { api.flushUploads(); }, 60 * 1000);
   root.IOStore = api;
 })(window);
+
 

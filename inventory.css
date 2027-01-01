@@ -1,0 +1,26 @@
+/* Shared brand tokens; mobile-first inventory screens. */
+.inv-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.inv-head h2 {margin:0 0 5px}
+.inv-head .btn-row {flex:1;min-width:220px}
+.inv-head .btn {min-height:44px}
+.inv-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.inv-metrics .card {padding:12px;min-width:0}
+.inv-metrics strong {display:block;font-size:clamp(22px,5vw,32px);font-weight:700;margin-top:6px;color:var(--orange-ink)}
+.inv-metrics .small {font-size:12px}
+.inv-filters {display:grid;gap:6px}
+.inv-filters .f {margin-top:5px}
+.inv-list {display:grid;gap:12px}
+.inv-item {margin:0;display:flex;flex-direction:column;gap:7px;min-width:0}
+.inv-item h3,.inv-item p {margin:0}
+.inv-item-top {gap:8px;align-items:flex-start}
+.inv-item .btn-row {margin-top:auto;padding-top:6px}
+.inv-item .btn,.inv-form .btn {min-height:44px}
+.inv-qty {font-size:.85em;font-weight:500;color:var(--text3)}
+.inv-form {max-width:760px;margin:0 auto}
+.inv-form h2 {margin:8px 0 12px}
+.inv-form .inv-pair {margin:12px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.inv-form .inv-pair h3 {margin:5px 0}
+.inv-photo-view {margin:14px 0}
+.inv-photo-view img {display:block;width:100%;max-width:480px;max-height:320px;object-fit:contain;border-radius:10px;background:var(--bg)}
+@media(min-width:700px){.inv-head .btn-row {flex:none;min-width:250px}.inv-list {grid-template-columns:repeat(2,minmax(0,1fr))}.inv-filters {grid-template-columns:minmax(0,2fr) 1fr;align-items:center}.inv-filters .f{margin:0}}
+@media(min-width:1200px){.inv-list{grid-template-columns:repeat(3,minmax(0,1fr))}}

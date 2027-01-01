@@ -324,8 +324,90 @@ service cloud.firestore {
       allow update: if crmOwner(uid) && crmValidSettings(request.resource.data) && crmExisting(request.resource.data);
       allow delete: if false;
     }
+    // Inventory: equipment records (non-PII), one immutable assigned staff UID.
+    // inventoryItems/{id}: name, location, type, qty, minQty, condition, serial,
+    // notes, assignedUid, replenishment, archived, hasPhoto, createdBy, updatedBy,
+    // createdAt, updatedAt, lastCheckedAt (nullable), checkedBy (empty if not checked).
+    // inventoryPhotos/{id}: bounded JPEG data URI and update timestamp. A separate
+    // document avoids photo bytes in inventory-list queries. Same item access only.
+    function invText(v, max) { return v is string && v.size() <= max; }
+    function invId(v) { return v is string && v.matches('^[A-Za-z0-9_-]{1,128}$'); }
+    function invManager() { return owner() || supervisor(); }
+    function invAccess(d) { return owner() || (supervisor() && d.assignedUid == request.auth.uid); }
+    function invAssignee(uid) {
+      return invId(uid) && (uid == request.auth.uid ||
+        (owner() && get(/databases/$(database)/documents/staff/$(uid)).data.active == true &&
+          get(/databases/$(database)/documents/staff/$(uid)).data.role == 'supervisor'));
+    }
+    function invValid(d) {
+      let required = ['name','location','type','qty','minQty','condition','serial','notes',
+        'assignedUid','replenishment','archived','hasPhoto','createdBy','updatedBy',
+        'createdAt','updatedAt','lastCheckedAt','checkedBy'];
+      return d.keys().hasAll(required) && d.keys().hasOnly(required)
+        && invText(d.name,120) && d.name.size() > 0
+        && d.location in ['truck','trailer'] && d.type in ['tool','equipment','consumable','safety']
+        && d.qty is int && d.qty >= 0 && d.qty <= 9999
+        && d.minQty is int && d.minQty >= 0 && d.minQty <= 9999
+        && d.condition in ['good','damaged','missing','service']
+        && invText(d.serial,120) && invText(d.notes,1000)
+        && invId(d.assignedUid) && invId(d.createdBy) && invId(d.updatedBy)
+        && d.replenishment is bool && d.archived is bool && d.hasPhoto is bool
+        && (d.type == 'consumable' || (d.minQty == 0 && !d.replenishment))
+        && d.createdAt is timestamp && d.updatedAt is timestamp
+        && d.createdAt <= d.updatedAt && d.updatedAt == request.time && d.updatedBy == request.auth.uid
+        && ((d.lastCheckedAt == null && d.checkedBy == '') ||
+          (d.lastCheckedAt is timestamp && d.lastCheckedAt >= d.createdAt
+            && d.lastCheckedAt <= d.updatedAt && invId(d.checkedBy)));
+    }
+    function invPhotoLinked(d,id) {
+      return !d.hasPhoto || existsAfter(/databases/$(database)/documents/inventoryPhotos/$(id));
+    }
+    function invNew(d,id) {
+      return invValid(d) && invAssignee(d.assignedUid)
+        && d.createdBy == request.auth.uid && d.createdAt == request.time
+        && !d.archived && !d.replenishment && d.lastCheckedAt == null
+        && invPhotoLinked(d,id);
+    }
+    function invUpdate(d,id) {
+      let old = resource.data;
+      let changed = d.diff(old).affectedKeys();
+      return invValid(d) && d.assignedUid == old.assignedUid
+        && d.createdBy == old.createdBy && d.createdAt == old.createdAt
+        && (!old.hasPhoto || d.hasPhoto)
+        && (!changed.hasAny(['lastCheckedAt','checkedBy']) ||
+          (!old.archived && d.lastCheckedAt == request.time && d.checkedBy == request.auth.uid))
+        && (changed.hasAny(['archived']) ?
+          (owner() && changed.hasOnly(['archived','updatedAt','updatedBy'])) :
+          !old.archived)
+        && invPhotoLinked(d,id);
+    }
+    match /inventoryItems/{id} {
+      allow read: if invAccess(resource.data);
+      allow create: if invManager() && invId(id) && invNew(request.resource.data,id);
+      allow update: if invAccess(resource.data) && invId(id) && invUpdate(request.resource.data,id);
+      allow delete: if false;
+    }
+    function invValidPhoto(d) {
+      return d.keys().hasAll(['jpeg','updatedAt']) && d.keys().hasOnly(['jpeg','updatedAt'])
+        && invText(d.jpeg,160000) && d.jpeg.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')
+        && d.updatedAt is timestamp && d.updatedAt == request.time;
+    }
+    function invPhotoWrite(id) {
+      let item = getAfter(/databases/$(database)/documents/inventoryItems/$(id)).data;
+      return invAccess(item) && item.hasPhoto == true && !item.archived
+        && item.updatedAt == request.time && item.updatedBy == request.auth.uid
+        && invValidPhoto(request.resource.data);
+    }
+    match /inventoryPhotos/{id} {
+      allow get: if invId(id) && invAccess(get(/databases/$(database)/documents/inventoryItems/$(id)).data);
+      allow list: if false;
+      allow create, update: if invId(id) && invPhotoWrite(id);
+      allow delete: if false;
+    }
+
     // Everything else is denied by default. Comprehensive proof validation and append-only review history remain follow-up work.
   }
 }
+
 
 
