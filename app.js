@@ -163,8 +163,42 @@
   // Keep countdowns and "today" fresh
   setInterval(function () { if (document.visibilityState === 'visible') IO.render(false); }, 60 * 1000);
 
+  // Check the installed shell when the home-screen app returns to the foreground.
+  // Never reload automatically: unsaved form changes and pending uploads are protected.
+  var registration=null, lastCheck=0, checking=null, hadController=false;
+  function showUpdate(){var bar=document.getElementById('app-update');if(bar)bar.hidden=false;}
+  function checkUpdate(force){
+    if(!registration||!navigator.onLine)return Promise.resolve(false);
+    if(checking)return checking;
+    if(!force&&Date.now()-lastCheck<60000)return Promise.resolve(false);
+    lastCheck=Date.now();
+    checking=registration.update().then(function(){if(registration.waiting)showUpdate();return true;}).finally(function(){checking=null;});
+    return checking;
+  }
+  IO.actions['app-check-update']=function(el){
+    if(!navigator.onLine){IO.toast('Connect to the internet to check for updates.',true);return;}
+    el.disabled=true;
+    return checkUpdate(true).then(function(checked){showUpdate();IO.toast(checked?'Update check complete. Save your work, then tap Refresh app.':'Save your work, then tap Refresh app to reload the latest version.');},function(){IO.toast('Could not check for updates. Please try again.',true);}).finally(function(){el.disabled=false;});
+  };
+  IO.actions['app-reload']=function(){
+    if(!navigator.onLine){IO.toast('Connect to the internet before refreshing.',true);return;}
+    if(IOStore.pending||IOStore.legacyPending){IO.toast('Wait until pending uploads have finished before refreshing.',true);return;}
+    var sheet=document.getElementById('sheet');
+    if(sheet&&!sheet.hidden){IO.toast('Close the open panel and save any changes first.',true);return;}
+    if(!root.confirm('Refresh the app? Ensure all open forms and changes are saved.'))return;
+    root.location.reload();
+  };
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    hadController=!!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange',function(){if(hadController)showUpdate();hadController=true;});
+    navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(reg){
+      registration=reg;
+      if(reg.waiting&&hadController)showUpdate();
+      return checkUpdate(true);
+    }).catch(function(){});
+    document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')checkUpdate(false).catch(function(){});});
+    root.addEventListener('pageshow',function(){checkUpdate(false).catch(function(){});});
+    root.addEventListener('online',function(){checkUpdate(false).catch(function(){});});
   }
 })(window);
 

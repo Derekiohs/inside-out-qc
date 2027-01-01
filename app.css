@@ -183,3 +183,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .cal.picking .cal-bar{pointer-events:none;opacity:.55}
 .cal.picking .cal-bar.moving{opacity:1}
 .cal.picking .cal-day:not(.out){background:#f4fafe}
+
+/* App update notice stays outside form rendering; never reloads automatically. */
+.app-update {display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--orange-soft);border-bottom:1px solid var(--orange);color:var(--text);font-size:14px}
+.app-update .btn {min-height:44px}

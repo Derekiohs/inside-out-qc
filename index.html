@@ -16,9 +16,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Raleway:wght@400;500;600;700&display=swap"/>
-<link rel="stylesheet" href="app.css?v=6"/>
+<link rel="stylesheet" href="app.css?v=7"/>
 <link rel="stylesheet" href="brand-layout.css?v=6"/>
-<link rel="stylesheet" href="crm.css?v=2"/>
+<link rel="stylesheet" href="crm.css?v=3"/>
 </head>
 <body>
 <div id="app">
@@ -27,6 +27,7 @@
     <div class="brand"><img class="brand-mark" src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span id="title">Inside Out</span></div>
     <span id="sync" class="sync" title="Sync status"></span>
   </header>
+  <aside id="app-update" class="app-update" hidden><span role="status">An app update is ready. Save any work before refreshing.</span><button class="btn sm" data-action="app-reload">Refresh app</button></aside>
   <main id="view" tabindex="-1"></main>
   <nav id="nav" aria-label="Main navigation" hidden></nav>
 </div>
@@ -48,7 +49,7 @@
 <script src="media.js?v=2"></script>
 <script src="ui-common.js?v=12"></script>
 <script src="field-ui.js?v=9"></script>
-<script src="owner-ui.js?v=14"></script>
+<script src="owner-ui.js?v=15"></script>
 <script src="activity-presence.js?v=2"></script>
 <script src="activity-badge.js?v=4"></script>
 <script src="activity-push.js?v=10"></script>
@@ -56,8 +57,8 @@
 <script src="calendar-ui.js?v=3"></script>
 <script src="templates-ui.js?v=1"></script>
 <!-- Legacy activity.js (notification and sign-out wrappers) remains disabled. -->
-<script src="crm-ui.js?v=2"></script>
-<script src="app.js?v=14"></script>
+<script src="crm-ui.js?v=3"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
 

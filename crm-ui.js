@@ -43,8 +43,17 @@
   function metric(label,value){return '<div class="card crm-metric"><span class="tiny">'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>';}
   function safeSearch(s){return esc(s.toLowerCase());}
   function reviewButton(c){return button('Request Google review','crm-review',{client:c.id});}
+  function contactActions(c){
+    if(!c)return '';
+    var raw=String(c.phone||'').trim(),digits=raw.replace(/[ .()\-]/g,'');
+    var phone=/^\+?[0-9]{7,15}$/.test(digits)?digits:'';
+    var email=String(c.email||'').trim(),mail=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email.split('@').map(encodeURIComponent).join('@'):'';
+    var links=(phone?'<a class="btn crm-contact" href="tel:'+esc(phone)+'" aria-label="Call '+esc(c.name)+'">Call</a><a class="btn crm-contact" href="sms:'+esc(phone)+'" aria-label="Text '+esc(c.name)+'">Text</a>':'')+
+      (mail?'<a class="btn crm-contact" href="mailto:'+esc(mail)+'" aria-label="Email '+esc(c.name)+'">Email</a>':'');
+    return links?'<div class="crm-contact-row" aria-label="Contact client">'+links+'</div>':'';
+  }
   function clientCard(c){
-    return '<article class="card crm-card" data-crm-search="'+safeSearch([c.name,c.email,c.phone,c.address].join(' '))+'"><div class="spread"><b>'+esc(c.name)+'</b></div><p class="small muted">'+esc(c.email||c.phone)+(c.address?' · '+esc(c.address):'')+'</p><p class="tiny">Review request: '+esc(dt(c.reviewRequestedAt))+'</p><div class="btn-row">'+button('Open client','crm-client',{client:c.id},'primary')+reviewButton(c)+'</div></article>';
+    return '<article class="card crm-card" data-crm-search="'+safeSearch([c.name,c.email,c.phone,c.address].join(' '))+'"><div class="spread"><b>'+esc(c.name)+'</b></div><p class="small muted">'+esc(c.email||c.phone)+(c.address?' · '+esc(c.address):'')+'</p><p class="tiny">Review request: '+esc(dt(c.reviewRequestedAt))+'</p>'+contactActions(c)+'<div class="btn-row">'+button('Open client','crm-client',{client:c.id},'primary')+reviewButton(c)+'</div></article>';
   }
   function leadCard(l){
     var c=client(l.clientId),due=l.followUp&&l.followUp<=today()&&['won','lost'].indexOf(l.stage)<0&&!l.archived;
@@ -99,7 +108,7 @@
   }};
   IO.views.crmClient={title:'Client profile',nav:'crm',form:true,after:ensure,render:function(p){
     if(gate())return gate();var c=client(p.id);if(!c)return '<div class="empty">Client not found.</div>';
-    return head(c.name,button('Edit client','crm-edit-client',{client:c.id})+reviewButton(c))+'<div class="card"><p class="small muted">Contact details</p><p>'+esc(c.email||'No email')+'</p><p>'+esc(c.phone||'No phone')+'</p><p>'+esc(c.address||'No address')+'</p><p class="small muted">Review request: '+esc(dt(c.reviewRequestedAt))+'</p></div>'+head('Opportunities',button('+ New opportunity','crm-new-lead',{client:c.id},'primary'))+'<div class="crm-grid">'+leads().filter(function(l){return l.clientId===c.id;}).map(leadCard).join('')+'</div>';
+    return head(c.name,button('Edit client','crm-edit-client',{client:c.id})+reviewButton(c))+'<div class="card"><p class="small muted">Contact details</p><p>'+esc(c.email||'No email')+'</p><p>'+esc(c.phone||'No phone')+'</p><p>'+esc(c.address||'No address')+'</p>'+contactActions(c)+'<p class="small muted">Review request: '+esc(dt(c.reviewRequestedAt))+'</p></div>'+head('Opportunities',button('+ New opportunity','crm-new-lead',{client:c.id},'primary'))+'<div class="crm-grid">'+leads().filter(function(l){return l.clientId===c.id;}).map(leadCard).join('')+'</div>';
   }};
   IO.views.crmLeadForm={title:'Opportunity',nav:'crm',form:true,after:ensure,render:function(p){
     if(gate())return gate();var l=p.id?lead(p.id):null;if(p.id&&!l)return '<div class="empty">Opportunity not found.</div>';
@@ -109,7 +118,7 @@
   IO.views.crmLead={title:'Opportunity',nav:'crm',form:true,after:ensure,render:function(p){
     if(gate())return gate();var l=lead(p.id);if(!l)return '<div class="empty">Opportunity not found.</div>';var c=client(l.clientId);
     var closed=['won','lost'].indexOf(l.stage)>=0;
-    return head(l.name,(!l.archived?button('Edit','crm-edit-lead',{lead:l.id}):'')+(c?button('Client profile','crm-client',{client:c.id}):''))+'<div class="card"><div class="spread"><span class="pill '+(l.stage==='won'?'done':'')+'">'+esc(labels[l.stage])+'</span><b>'+esc(currency(l.estimatedCents))+'</b></div><p>'+esc(c?.name||'Client not loaded')+'</p><p class="small muted">'+esc(sources[l.source])+' · Follow-up: '+esc(l.followUp||'Not set')+'</p><p class="crm-notes">'+esc(l.scope||'No scope recorded.')+'</p>'+(!l.archived&&!closed?'<label class="f" for="crm-stage">Change stage</label><select class="input" id="crm-stage">'+model.STAGES.map(function(s){return option(s,labels[s],l.stage);}).join('')+'</select>'+button('Save stage','crm-stage',{lead:l.id},'primary block'):'')+(!l.archived&&closed?button('Reopen as qualified','crm-reopen',{lead:l.id}):'')+'<p class="small muted">'+(l.stage==='won'?'Awarded opportunity; an active QC project is not created automatically.':'')+'</p>'+button(l.archived?'Restore opportunity':'Archive opportunity','crm-archive',{lead:l.id})+'</div>';
+    return head(l.name,(!l.archived?button('Edit','crm-edit-lead',{lead:l.id}):'')+(c?button('Client profile','crm-client',{client:c.id}):''))+'<div class="card"><div class="spread"><span class="pill '+(l.stage==='won'?'done':'')+'">'+esc(labels[l.stage])+'</span><b>'+esc(currency(l.estimatedCents))+'</b></div><p>'+esc(c?.name||'Client not loaded')+'</p>'+contactActions(c)+'<p class="small muted">'+esc(sources[l.source])+' · Follow-up: '+esc(l.followUp||'Not set')+'</p><p class="crm-notes">'+esc(l.scope||'No scope recorded.')+'</p>'+(!l.archived&&!closed?'<label class="f" for="crm-stage">Change stage</label><select class="input" id="crm-stage">'+model.STAGES.map(function(s){return option(s,labels[s],l.stage);}).join('')+'</select>'+button('Save stage','crm-stage',{lead:l.id},'primary block'):'')+(!l.archived&&closed?button('Reopen as qualified','crm-reopen',{lead:l.id}):'')+'<p class="small muted">'+(l.stage==='won'?'Awarded opportunity; an active QC project is not created automatically.':'')+'</p>'+button(l.archived?'Restore opportunity':'Archive opportunity','crm-archive',{lead:l.id})+'</div>';
   }};
   IO.views.crmSettings={title:'Review settings',nav:'crm',form:true,after:ensure,render:function(){
     if(gate())return gate();return head('Google review link')+'<div class="card crm-form"><p class="small muted">Use the direct review link from the official Inside Out Home Solutions Google Business Profile. Open Read reviews → Get more reviews → Copy link.</p>'+textInput('crm-review-link','Google review link',state.data.settings.link,500,'url')+'<p><a href="https://support.google.com/business/answer/16816815" target="_blank" rel="noopener noreferrer">Google instructions</a></p>'+button('Save review link','crm-save-settings',{},'primary block')+'</div>';
