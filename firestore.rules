@@ -234,6 +234,96 @@ service cloud.firestore {
         && resource.data.status in ['succeeded','failed'];
       allow list, update: if false;
     }
+    // CRM namespace: /crmPrivate/{authenticated-owner-uid}/clients/{id},
+    // /opportunities/{id}, /settings/reviews. The namespace parent is virtual
+    // (no document or inherited access); only an active owner with that UID
+    // may read/write its explicit child collections. No customer access.
+    // Client: name/email/phone/address strings, immutable createdAt timestamp,
+    // updatedAt server timestamp, optional reviewRequestedAt server timestamp.
+    // Opportunity: clientId/name/scope/source/stage strings, archived bool,
+    // estimatedCents nullable bounded integer, followUp nullable timestamp,
+    // immutable createdAt timestamp, updatedAt server timestamp.
+    // Review settings: link string (approved direct Google URLs or empty),
+    // createdAt/updatedAt timestamps. UID comes from path, never client data.
+    function crmOwner(uid) {
+      return request.auth != null && request.auth.uid == uid && owner();
+    }
+    function crmId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,128}$');
+    }
+    function crmText(v, max) { return v is string && v.size() <= max; }
+    function crmTimes(d) {
+      return d.createdAt is timestamp && d.updatedAt is timestamp
+        && d.createdAt <= d.updatedAt && d.updatedAt == request.time;
+    }
+    function crmNew(d) { return crmTimes(d) && d.createdAt == request.time; }
+    function crmExisting(d) { return crmTimes(d) && d.createdAt == resource.data.createdAt; }
+    function crmValidClient(d) {
+      return d.keys().hasAll(['name','email','phone','address','createdAt','updatedAt'])
+        && d.keys().hasOnly(['name','email','phone','address','createdAt','updatedAt','reviewRequestedAt'])
+        && crmText(d.name,150) && d.name.size() > 0
+        && crmText(d.email,254) && crmText(d.phone,40) && crmText(d.address,300)
+        && (d.email.size() > 0 || d.phone.size() > 0)
+        && (d.email == '' || d.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'))
+        && crmTimes(d)
+        && (!('reviewRequestedAt' in d) || (d.reviewRequestedAt is timestamp
+          && d.reviewRequestedAt >= d.createdAt && d.reviewRequestedAt <= d.updatedAt));
+    }
+    function crmReviewChange(d) {
+      let changed = d.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['reviewRequestedAt'])
+        || (changed.hasOnly(['reviewRequestedAt','updatedAt'])
+          && 'reviewRequestedAt' in d && d.reviewRequestedAt == request.time);
+    }
+    function crmValidOpportunity(d,uid) {
+      return d.keys().hasAll(['clientId','name','scope','source','stage','estimatedCents','followUp','archived','createdAt','updatedAt'])
+        && d.keys().hasOnly(['clientId','name','scope','source','stage','estimatedCents','followUp','archived','createdAt','updatedAt'])
+        && crmId(d.clientId) && existsAfter(/databases/$(database)/documents/crmPrivate/$(uid)/clients/$(d.clientId))
+        && crmText(d.name,180) && d.name.size() > 0 && crmText(d.scope,2000)
+        && d.source in ['referral','website','google','designer','architect','social','repeat','other']
+        && d.stage in ['new','qualified','consultation','estimating','proposal','won','lost']
+        && (d.estimatedCents == null || (d.estimatedCents is int && d.estimatedCents >= 0 && d.estimatedCents <= 10000000000))
+        && (d.followUp == null || (d.followUp is timestamp && d.followUp >= timestamp.date(1900,1,1) && d.followUp < timestamp.date(2101,1,1)))
+        && d.archived is bool && crmTimes(d);
+    }
+    function crmLeadChange(d) {
+      let changed = d.diff(resource.data).affectedKeys();
+      return d.clientId == resource.data.clientId
+        && (!changed.hasAny(['stage','archived']) && !resource.data.archived
+          || (changed.hasOnly(['archived','updatedAt']) && d.stage == resource.data.stage)
+          || (changed.hasOnly(['stage','updatedAt']) && !resource.data.archived && !d.archived
+            && (resource.data.stage in ['new','qualified','consultation','estimating','proposal']
+              || (resource.data.stage in ['won','lost'] && d.stage == 'qualified'))));
+    }
+    function crmValidSettings(d) {
+      return d.keys().hasAll(['link','createdAt','updatedAt'])
+        && d.keys().hasOnly(['link','createdAt','updatedAt'])
+        && crmText(d.link,500) && crmTimes(d)
+        && (d.link == '' || d.link.matches('^https://g[.]page/(r/)?[A-Za-z0-9_-]+/review/?$')
+          || d.link.matches('^https://search[.]google[.]com/local/writereview[?]placeid=[A-Za-z0-9_-]{1,250}$'));
+    }
+    match /crmPrivate/{uid}/clients/{id} {
+      allow read: if crmOwner(uid);
+      allow create: if crmOwner(uid) && crmId(id) && crmValidClient(request.resource.data)
+        && crmNew(request.resource.data) && !('reviewRequestedAt' in request.resource.data);
+      allow update: if crmOwner(uid) && crmId(id) && crmValidClient(request.resource.data)
+        && crmExisting(request.resource.data) && crmReviewChange(request.resource.data);
+      allow delete: if false;
+    }
+    match /crmPrivate/{uid}/opportunities/{id} {
+      allow read: if crmOwner(uid);
+      allow create: if crmOwner(uid) && crmId(id) && crmValidOpportunity(request.resource.data,uid)
+        && crmNew(request.resource.data) && request.resource.data.stage == 'new' && !request.resource.data.archived;
+      allow update: if crmOwner(uid) && crmId(id) && crmValidOpportunity(request.resource.data,uid)
+        && crmExisting(request.resource.data) && crmLeadChange(request.resource.data);
+      allow delete: if false;
+    }
+    match /crmPrivate/{uid}/settings/reviews {
+      allow read: if crmOwner(uid);
+      allow create: if crmOwner(uid) && crmValidSettings(request.resource.data) && crmNew(request.resource.data);
+      allow update: if crmOwner(uid) && crmValidSettings(request.resource.data) && crmExisting(request.resource.data);
+      allow delete: if false;
+    }
     // Everything else is denied by default. Comprehensive proof validation and append-only review history remain follow-up work.
   }
 }

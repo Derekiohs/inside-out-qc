@@ -1,0 +1,89 @@
+"""Local synthetic CRM browser smoke test; never contacts production."""
+from pathlib import Path
+import threading, http.server, socketserver, functools, os, re
+from playwright.sync_api import sync_playwright
+root=Path(__file__).resolve().parent.parent
+source=(root/'index.html').read_text()
+mock=r'''// Test fixture only; no real credentials or live data.
+(function(){
+ var now=Date.now(), clients=[{id:'c-sample',name:'Example Customer',email:'example@example.invalid',phone:'555-0100',address:'Example neighborhood',createdAt:now,updatedAt:now,reviewRequestedAt:null,_version:'v1'}],leads=[],settings={link:'',_version:null};
+ IOStore.init=function(){IOStore.mode='firebase';IOStore.user={uid:'test',role:'owner'};IOStore.jobsReady=true;return Promise.resolve();};
+ function clone(x){return JSON.parse(JSON.stringify(x));}
+ function update(a,r){var i=a.findIndex(x=>x.id===r.id);r._version='v'+Date.now();if(i<0)a.push(clone(r));else a[i]=clone(r);return Promise.resolve();}
+ IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),quickLead:(c,l)=>Promise.resolve().then(()=>{if(c)update(clients,c);return update(leads,l)}),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
+})();
+'''
+html=re.sub(r'<script src="firebase-config\.js\?v=\d+"></script>', '<script>window.IO_CONFIG={};</script>', source)
+html=re.sub(r'<script src="app\.js\?v=\d+"></script>', lambda match: '<script>'+mock+'</script>'+match.group(), html)
+class Handler(http.server.SimpleHTTPRequestHandler):
+ def do_GET(self):
+  if self.path=='/preview.html':
+   buf=html.encode(); self.send_response(200); self.send_header('Content-Type','text/html');self.send_header('Content-Length',str(len(buf)));self.end_headers();self.wfile.write(buf)
+  else: super().do_GET()
+ def log_message(self,*args): pass
+server=socketserver.TCPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(root)));threading.Thread(target=server.serve_forever,daemon=True).start()
+url=f'http://127.0.0.1:{server.server_address[1]}/preview.html'
+with sync_playwright() as p:
+ browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'),headless=True,args=['--no-sandbox'])
+ page=browser.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=2)
+ page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(url.rsplit('/',1)[0]) else route.abort())
+ errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
+ page.on('dialog',lambda dialog:dialog.accept())
+ page.goto(url)
+ page.get_by_role('button',name='+ Quick lead',exact=True).click()
+ page.locator('#quick-name').fill('Synthetic phone caller')
+ page.locator('#quick-phone').fill('555-0101')
+ page.locator('#quick-project').fill('Kitchen inquiry')
+ page.locator('#quick-notes').fill('Call back after measuring')
+ page.get_by_role('button',name='Save lead',exact=True).click()
+ page.get_by_role('heading',name='Kitchen inquiry').wait_for()
+ assert 'New inquiry' in page.locator('#view').inner_text()
+ page.locator('[data-action="nav"][data-view="crm"]').click()
+ page.get_by_role('button',name='+ Quick lead',exact=True).click()
+ page.locator('#quick-existing').select_option(label='Synthetic phone caller · 555-0101')
+ page.locator('#quick-project').fill('Second inquiry')
+ page.get_by_role('button',name='Save lead',exact=True).click()
+ page.get_by_role('heading',name='Second inquiry').wait_for()
+ page.locator('[data-action="nav"][data-view="crm"]').click()
+ page.get_by_text('Estimated opportunity values, not revenue.').wait_for()
+ page.get_by_role('button',name='Clients',exact=True).click()
+ page.get_by_role('button',name='+ New client',exact=True).click()
+ page.locator('#crm-name').fill('Synthetic Mobile Client')
+ page.locator('#crm-email').fill('mobile@example.invalid')
+ page.get_by_role('button',name='Save client',exact=True).click()
+ page.get_by_role('heading',name='Synthetic Mobile Client').wait_for()
+ page.get_by_role('button',name='+ New opportunity',exact=True).click()
+ page.locator('#crm-name').fill('Synthetic renovation')
+ page.locator('#crm-value').fill('250000')
+ page.locator('#crm-follow').fill('2027-01-15')
+ page.get_by_role('button',name='Save opportunity',exact=True).click()
+ page.get_by_role('heading',name='Synthetic renovation').wait_for()
+ page.locator('#crm-stage').select_option('proposal')
+ page.get_by_role('button',name='Save stage').click()
+ page.get_by_text('Proposal submitted',exact=True).first.wait_for()
+ page.get_by_role('button',name='Client profile').click()
+ page.get_by_role('button',name='Request Google review').click()
+ page.get_by_role('button',name='Configure review link').click()
+ page.locator('#crm-review-link').fill('https://g.page/r/SyntheticReview/review')
+ page.get_by_role('button',name='Save review link').click()
+ page.get_by_text('Review link saved').wait_for()
+ page.locator('#back').click()
+ page.locator('#crm-review-message').wait_for()
+ message=page.locator('#crm-review-message').input_value()
+ assert 'Synthetic Mobile Client' in message and 'honest feedback' in message and 'https://g.page/r/SyntheticReview/review' in message
+ assert 'Not recorded' in page.locator('#view').inner_text()
+ page.get_by_role('button',name='Mark request as sent').click()
+ page.wait_for_function("!document.querySelector('#view').innerText.includes('Not recorded')")
+ page.locator('[data-action="nav"][data-view="crm"]').click()
+ page.get_by_text('Estimated opportunity values, not revenue.').wait_for()
+ assert '$250,000' in page.locator('#view').inner_text()
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile horizontal page overflow'
+ page.set_viewport_size({'width':1440,'height':900})
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Desktop horizontal page overflow'
+ page.evaluate("IOStore.user={uid:'field',role:'field'}; IOCRMUI.reset();IO.boot()")
+ assert page.locator('[data-action="nav"][data-view="crm"]').count()==0
+ assert 'Synthetic Mobile Client' not in page.locator('#view').inner_text()
+ assert not errors, errors
+ print('PASS: mobile + desktop CRM navigation, atomic quick lead UI for new/existing caller, create client, create opportunity, stage change, review link configuration, draft creation, manual sent marker, pipeline totals, overflow, role isolation.')
+ browser.close()
+server.shutdown()

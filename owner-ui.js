@@ -21,6 +21,7 @@
       if (IO.role() !== 'owner') return '<div class="empty">Project manager access required.</div>';
       var html = '<div class="workflow-header"><h2>Project overview</h2><div class="btn-row"><button class="btn primary" data-action="new-job">+ New project</button><button class="btn" data-action="nav" data-view="feed">Activity feed</button></div></div>';
       html += root.IOPush?.notificationsHtml?.() || '';
+      if (IOStore.mode === 'firebase' && IOStore.crm) html += '<div class="card crm-overview"><div><b>Client relationships & sales</b><p class="small muted">Manage inquiries, follow-ups and Google review invitations.</p></div><div class="btn-row"><button class="btn primary" data-action="crm-quick-lead">+ Quick lead</button><button class="btn" data-action="nav" data-view="crm">Open CRM</button></div></div>';
       if (IOStore.mode === 'firebase' && !IOStore.jobsReady) return html + '<div class="empty">Loading projects…</div>';
       var jobs = IOStore.jobs(), plan = IOJobs.workflow(jobs, Date.now(), IOStore.mode === 'firebase', IOStore.mode === 'firebase');
       html += '<div class="workflow-metrics"><button class="card" data-action="nav" data-view="jobs"><strong>' + plan.active + '</strong><span>Active projects</span></button>' +
