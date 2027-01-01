@@ -1,0 +1,26 @@
+/* Reuses the approved IOHS palette and typography; scoped to CRM. */
+.crm-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 12px}
+.crm-head h2 {margin:0;overflow-wrap:anywhere}
+.crm-head .btn-row {flex:0 1 auto}
+.crm-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.crm-metric {display:flex;flex-direction:column;gap:6px;margin:0;min-width:0}
+.crm-metric strong {font-size:clamp(19px,5vw,28px);color:var(--orange-ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.crm-tabs {margin:16px 0}
+.crm-tabs button {min-height:44px;padding-inline:4px;font-size:clamp(11px,3vw,14px)}
+.crm-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
+.crm-card {min-width:0;margin:0}
+.crm-card[hidden] {display:none}
+.crm-card h3 {margin:8px 0 4px}
+.crm-card p {margin:5px 0}
+.crm-actions {margin-top:12px}
+.crm-form {max-width:760px}
+.crm-form .btn-row,.crm-form .btn.block {margin-top:12px}
+.crm-form textarea {resize:vertical;width:100%;min-height:92px}
+.crm-notes,.crm-message {white-space:pre-wrap;overflow-wrap:anywhere}
+.crm-overview {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.crm-overview p {margin:4px 0 0}
+@media(min-width:720px){.crm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:959px){
+  #nav .nav-inner.crm-owner-nav {overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;justify-content:flex-start}
+  #nav .nav-inner.crm-owner-nav button {flex:1 0 52px;min-width:52px;white-space:nowrap}
+}

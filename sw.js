@@ -1,11 +1,11 @@
 // Inside Out QC service worker: lets the app open with no signal on a job site.
 // Same-origin files: network first, cached copy when offline.
 // Firebase traffic (database, sign-in, uploads) is never touched here.
-const CACHE = 'io-shell-v36';
-const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon.ico', './app.css', './brand-layout.css', './iohs-horizontal.webp', './logo-color.png', './mark-white.png',
+const CACHE = 'io-shell-v37';
+const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon.ico', './app.css', './brand-layout.css', './crm.css', './iohs-horizontal.webp', './logo-color.png', './mark-white.png',
   './firebase-config.js', './templates-data.js', './templates-model.js', './calendar-model.js', './jobs-model.js',
-  './store.js', './media.js', './ui-common.js', './field-ui.js', './owner-ui.js', './activity-presence.js', './activity-push.js', './activity-badge.js', './team-ui.js',
-  './calendar-ui.js', './templates-ui.js', './app.js'];
+  './crm-model.js', './crm-store.js', './store.js', './media.js', './ui-common.js', './field-ui.js', './owner-ui.js', './activity-presence.js', './activity-push.js', './activity-badge.js', './team-ui.js',
+  './calendar-ui.js', './templates-ui.js', './crm-ui.js', './app.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

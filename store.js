@@ -30,6 +30,7 @@
   }
   function clearSessionData() {
     sessionVersion++;
+    if (root.IOCRMUI) root.IOCRMUI.reset();
     Object.keys(objectUrls).forEach(function (key) { URL.revokeObjectURL(objectUrls[key].url); });
     objectUrls = {};
     cache = { jobs: [], templates: [], settings: Object.assign({}, DEFAULT_SETTINGS) };
@@ -641,6 +642,21 @@
       return Promise.all(ps);
     }
   };
+
+  // CRM requests use the existing verified staff session, but not the
+  // persistent Firestore SDK cache used by the field QC workflow.
+  if (root.IOCRMStore) api.crm = root.IOCRMStore.create({
+    session: function () {
+      if (!fb || api.mode !== 'firebase' || !ownerOnly() || !remoteUser() || !fb.auth.currentUser) return null;
+      var uid = remoteUser(), version = sessionVersion, user = fb.auth.currentUser;
+      function valid() { return version === sessionVersion && ownerOnly() && remoteUser() === uid && fb.auth.currentUser === user && user.uid === uid; }
+      return { uid: uid, projectId: fb.conf.firebase.projectId, valid: valid, getToken: function () {
+        if (!valid()) return denied();
+        return user.getIdToken();
+      }};
+    },
+    fetch: function (url, opts) { return root.fetch(url, opts); }
+  });
 
   setInterval(function () { api.flushUploads(); }, 60 * 1000);
   root.IOStore = api;

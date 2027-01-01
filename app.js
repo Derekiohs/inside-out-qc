@@ -12,6 +12,7 @@
     ],
     owner: [
       { view: 'overview', icon: '&#8962;', label: 'Overview', badge: function () { return root.IOPush?.unread?.()||0; } },
+      { view: 'crm', icon: '&#128196;', label: 'CRM' },
       { view: 'flags', icon: '&#9873;', label: 'Flags', badge: function () { return IOJobs.flags(IOStore.jobs(), Date.now()).length; } },
       { view: 'jobs', icon: '&#128203;', label: 'Jobs' },
       { view: 'team', icon: '&#128101;', label: 'Team' },
@@ -29,11 +30,13 @@
     var cur = (IO.views[IO.state.view] || {}).nav;
     if (!cur && IO.state.stack.length) cur = (IO.views[IO.state.stack[0].view] || {}).nav;
     nav.hidden = false;
-    nav.innerHTML = '<div class="nav-brand"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span>Quality control</span></div><div class="nav-inner">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).map(function (n) {
+    var oldInner = nav.querySelector?.('.nav-inner'), scroll = oldInner ? oldInner.scrollLeft : 0;
+    nav.innerHTML = '<div class="nav-brand"><img src="iohs-horizontal.webp" alt="Inside Out Home Solutions"/><span>Quality control</span></div><div class="nav-inner' + (role === 'owner' && IOStore.mode === 'firebase' && IOStore.crm ? ' crm-owner-nav' : '') + '">' + (NAV[role] || (role === 'supervisor' ? NAV.field : [])).filter(function(n) { return n.view !== 'crm' || (IOStore.mode === 'firebase' && IOStore.crm); }).map(function (n) {
       var b = n.badge ? n.badge() : 0;
       return '<button class="' + (cur === n.view ? 'active' : '') + '"' + (cur === n.view ? ' aria-current="page"' : '') + ' data-action="nav" data-view="' + n.view + '">' +
         '<span class="ni">' + n.icon + '</span>' + n.label + (b ? '<span class="badge">' + b + '</span>' : '') + '</button>';
     }).join('') + '</div>';
+    var inner = nav.querySelector?.('.nav-inner'); if (inner) inner.scrollLeft = scroll;
     var sync = document.getElementById('sync');
     sync.className = 'sync' + (IOStore.pending || !navigator.onLine ? ' warn' : '');
     sync.textContent = !navigator.onLine ? 'Offline' : IOStore.pending ? IOStore.pending + ' uploading' : IOStore.mode === 'firebase' ? 'Synced' : 'Local';
