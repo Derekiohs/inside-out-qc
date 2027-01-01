@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const crm=require('../crm-model.js');
+const now=1798800000000;
+const client={id:'c1',name:'Example Client',email:'example@example.invalid',phone:'',address:'',createdAt:now,updatedAt:now};
+const lead={id:'l1',clientId:'c1',name:'Example renovation',scope:'',stage:'new',source:'referral',estimatedCents:25000000,followUp:'2027-01-02',createdAt:now,updatedAt:now};
+test('client permits multiple independent opportunities without exposing shared state',()=>{assert.equal(crm.client(client).name,'Example Client');assert.equal(crm.lead(lead).clientId,'c1');assert.equal(crm.lead({...lead,id:'l2'}).clientId,'c1');});
+test('client validation rejects unknown types and missing contact',()=>{assert.throws(()=>crm.client({...client,email:'invalid'}));assert.throws(()=>crm.client({...client,email:''}));assert.throws(()=>crm.client({...client,name:7}));});
+test('lead validation rejects malformed dates and money',()=>{assert.throws(()=>crm.lead({...lead,followUp:'2027-02-29'}));assert.throws(()=>crm.lead({...lead,estimatedCents:-1}));assert.throws(()=>crm.lead({...lead,estimatedCents:100.5}));assert.throws(()=>crm.lead({...lead,stage:'admin'}));});
+test('unknown value is preserved and does not distort pipeline',()=>{assert.equal(crm.lead({...lead,estimatedCents:null}).estimatedCents,null);assert.equal(crm.summary([{...lead,estimatedCents:null}], '2027-01-01').unknownValueCount,1);});
+test('stage changes preserve input and exclude archived or closed records',()=>{const changed=crm.changeStage(lead,'proposal',now+1);assert.equal(lead.stage,'new');assert.equal(changed.stage,'proposal');assert.throws(()=>crm.changeStage({...lead,archived:true},'won',now));assert.throws(()=>crm.changeStage({...lead,stage:'won'},'qualified',now));assert.throws(()=>crm.changeStage(lead,'proposal',now-1));});
+test('pipeline excludes won, lost, archived, but tracks won separately',()=>{const r=crm.summary([lead,{...lead,id:'l2',stage:'proposal',estimatedCents:40000000,followUp:'2026-12-31'},{...lead,id:'l3',stage:'won'},{...lead,id:'l4',stage:'lost'},{...lead,id:'l5',archived:true},{...lead,id:'l6',estimatedCents:null,followUp:'2027-01-01'}],'2027-01-01');assert.equal(r.pipelineCents,65000000);assert.equal(r.proposalCents,40000000);assert.equal(r.wonCents,25000000);assert.equal(r.activeCount,3);assert.equal(r.overdueCount,1);assert.equal(r.dueTodayCount,1);assert.equal(r.unknownValueCount,1);});
+test('all outputs remove undeclared fields',()=>{assert.equal(crm.client({...client,role:'owner'}).role,undefined);assert.equal(crm.lead({...lead,extra:'x'}).extra,undefined);});
