@@ -47,6 +47,49 @@
     return Object.assign(normalize(data),{id:ident(doc.name.split('/').pop()),_version:doc.updateTime,
       updatedAt:data.updatedAt,updatedBy:data.updatedBy,createdAt:data.createdAt,createdBy:data.createdBy});
   }
+  // CSV imports contain purchase facts only. No prices, personal details or receipt files.
+  // A durable review ID derives from vendor/date/receipt/item code, not the file name.
+  function purchase(x){
+    var d={name:text(x.name,120,'item name',true),model:text(x.model,100,'model or SKU',true),
+      category:x.category,vendor:text(x.vendor,60,'vendor',true),date:text(x.date,10,'purchase date',true),
+      receipt:text(x.receipt,120,'receipt reference',true),purchasedQty:qty(x.purchasedQty),unit:text(x.unit,30,'unit',true)};
+    if(!CATEGORIES.includes(d.category)||!d.purchasedQty||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||
+      !Number.isFinite(Date.parse(d.date))||new Date(d.date).toISOString().slice(0,10)!==d.date)throw Error('Invalid purchase category, date or quantity.');
+    return d;
+  }
+  function csvRows(data){
+    if(typeof data!=='string'||data.length>1000000)throw Error('Choose a CSV under 1 MB.');
+    data=data.replace(/^\uFEFF/,'');var rows=[],row=[],field='',quoted=false,closed=false;
+    for(var i=0;i<data.length;i++){
+      var c=data[i];
+      if(quoted){if(c==='"'){if(data[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+      if(c==='"'){if(field||closed)throw Error('Invalid CSV quoting.');quoted=true;continue;}
+      if(c===','||c==='\n'||c==='\r'){row.push(field);field='';closed=false;if(c!==','){if(c==='\r'&&data[i+1]==='\n')i++;if(row.some(Boolean))rows.push(row);row=[];}continue;}
+      if(closed)throw Error('Invalid CSV quoting.');
+      field+=c;
+    }
+    if(quoted)throw Error('Unclosed CSV quote.');
+    row.push(field);if(row.some(Boolean))rows.push(row);
+    if(rows.length<2||rows.length>501)throw Error('Import 1–500 purchase rows at a time.');
+    var header=rows.shift(),mapping={name:'item_name',model:'barcode_or_model',category:'category',vendor:'vendor',date:'purchase_date',receipt:'receipt_reference',purchasedQty:'historical_purchase_qty',unit:'unit'};
+    if(new Set(header).size!==header.length||Object.values(mapping).some(k=>!header.includes(k)))throw Error('CSV is missing required purchase columns.');
+    return rows.map(function(r,i){if(r.length!==header.length)throw Error('CSV row '+(i+2)+' has the wrong number of columns.');var o={};Object.keys(mapping).forEach(k=>o[k]=r[header.indexOf(mapping[k])]);return purchase(o);});
+  }
+  async function hashKey(key){var hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');}
+  function canonical(v){return v.toLowerCase().replace(/\s+/g,' ').trim();}
+  async function purchaseId(x){var r=purchase(x);return 'p_'+await hashKey(JSON.stringify([r.vendor,r.date,r.receipt,r.model].map(canonical)));}
+  async function productKey(x){return 'm_'+await hashKey(canonical(purchase(x).model));}
+  function matchesPurchase(p,r){return p.model.trim().toLowerCase()===r.model.trim().toLowerCase()||p.name.trim().toLowerCase()===r.name.trim().toLowerCase();}
+  function reviewItem(p,x){
+    return normalize({name:p.name,model:p.model,category:p.category,condition:x.condition,truckQty:x.truckQty,trailerQty:x.trailerQty,
+      truckMin:0,trailerMin:0,truckSpot:x.truckSpot,trailerSpot:x.trailerSpot,
+      notes:'Purchase: '+p.vendor+' · '+p.date+' · '+p.purchasedQty+' '+p.unit+'(s) historically purchased. '+(x.notes||''),archived:false});
+  }
+  function decodePurchase(doc){
+    var data={};Object.keys(doc.fields||{}).forEach(k=>{var v=doc.fields[k];data[k]='stringValue'in v?v.stringValue:'integerValue'in v?Number(v.integerValue):v.timestampValue;});
+    return Object.assign(purchase(data),{id:ident(doc.name.split('/').pop()),_version:doc.updateTime,status:data.status,reviewNote:data.reviewNote,
+      inventoryId:data.inventoryId,productKey:data.productKey,reviewedBy:data.reviewedBy,updatedAt:data.updatedAt});
+  }
   function create(options){
     function start(){
       var s=options.session();
@@ -92,7 +135,55 @@
       await send(s,':commit','POST',{writes:[w]});
       return id;
     }
-    return Object.freeze({load:list,save:save});
+    async function loadPurchases(){
+      var s=start(),rows=[],token='';
+      do{var res=await send(s,'/inventoryPurchases?pageSize=100'+(token?'&pageToken='+encodeURIComponent(token):''));
+        rows.push(...(res.documents||[]).map(decodePurchase));
+        if(res.nextPageToken&&res.nextPageToken===token)throw Error('Purchase list could not be fully loaded.');
+        token=res.nextPageToken||'';
+      }while(token&&rows.length<2000);
+      return {items:rows,truncated:!!token};
+    }
+    function fieldsFor(data){var fields={};Object.keys(data).forEach(k=>fields[k]=encode(data[k]));return fields;}
+    function stamp(existing){return (existing?['updatedAt']:['createdAt','updatedAt']).map(k=>({fieldPath:k,setToServerValue:'REQUEST_TIME'}));}
+    async function importPurchases(records){
+      var s=start();if(s.role!=='owner')throw Error('Only the owner can import purchases.');
+      if(!Array.isArray(records)||!records.length||records.length>500)throw Error('Import 1–500 purchase rows at a time.');
+      var map=new Map();
+      for(var raw of records){var r=purchase(raw),id=await purchaseId(r);
+        if(map.has(id)&&JSON.stringify(map.get(id))!==JSON.stringify(r))throw Error('Conflicting duplicate purchase rows. Correct the CSV.');
+        map.set(id,r);
+      }
+      var existing=await loadPurchases();if(existing.truncated)throw Error('Purchase list is incomplete. Contact the administrator.');
+      var prior=new Set(existing.items.map(r=>r.id)),writes=[];
+      for(var [id,r] of map){if(prior.has(id))continue;var data=Object.assign({},r,{productKey:await productKey(r),status:'pending',reviewNote:'',inventoryId:'',reviewedBy:'',createdBy:s.uid,updatedBy:s.uid});
+        writes.push({update:{name:base(s)+'/inventoryPurchases/'+id,fields:fieldsFor(data)},currentDocument:{exists:false},updateTransforms:stamp(false)});
+      }
+      var imported=0;
+      for(var i=0;i<writes.length;i+=10){
+        try{await send(s,':commit','POST',{writes:writes.slice(i,i+10)});imported+=writes.slice(i,i+10).length;}
+        catch(e){throw Error('Import stopped. '+imported+' rows confirmed saved in this attempt. Refresh and re-import the same CSV safely. '+e.message);}
+      }
+      return {imported:imported,skipped:records.length-imported};
+    }
+    async function review(p,status,values){
+      var s=start();if(p.status!=='pending'||!p._version||!p.id)throw Error('Refresh pending purchases before reviewing.');
+      var id=ident(p.id),note=text(values.notes||'',300,'review note'),inventoryId='',writes=[];
+      if(status==='verified'){
+        var data=reviewItem(p,values);if(data.truckQty+data.trailerQty===0)throw Error('Enter a positive physical count, or choose Not found.');
+        var current=await list();if(current.truncated)throw Error('Inventory list is incomplete. Refresh before confirming.');
+        if(current.items.some(r=>matchesPurchase(p,r)))throw Error('An inventory item already matches. Check its counts and mark this purchase Already recorded.');
+        inventoryId='purchase_'+await productKey(p);if(p.productKey!==inventoryId.slice(9))throw Error('Purchase product identity does not match. Refresh.');
+        writes.push({update:{name:base(s)+'/inventoryItems/'+inventoryId,fields:fieldsFor(Object.assign({},data,{createdBy:s.uid,updatedBy:s.uid}))},
+          currentDocument:{exists:false},updateTransforms:stamp(false)});
+      }else if(!['not_found','already_recorded'].includes(status)||!note)throw Error('Enter a reason to close without adding stock.');
+      var change={status:status,reviewNote:note,inventoryId:inventoryId,reviewedBy:s.uid,updatedBy:s.uid};
+      writes.push({update:{name:base(s)+'/inventoryPurchases/'+id,fields:fieldsFor(change)},updateMask:{fieldPaths:Object.keys(change)},
+        currentDocument:{updateTime:p._version},updateTransforms:stamp(true)});
+      await send(s,':commit','POST',{writes:writes});
+    }
+    return Object.freeze({load:list,save:save,loadPurchases:loadPurchases,importPurchases:importPurchases,review:review});
+
   }
-  return Object.freeze({create:create,normalize:normalize,transfer:transfer,needsAttention:needsAttention,newId:newId,CATEGORIES:CATEGORIES,CONDITIONS:CONDITIONS});
+  return Object.freeze({create:create,normalize:normalize,transfer:transfer,needsAttention:needsAttention,newId:newId,purchase:purchase,csvRows:csvRows,purchaseId:purchaseId,productKey:productKey,matchesPurchase:matchesPurchase,reviewItem:reviewItem,CATEGORIES:CATEGORIES,CONDITIONS:CONDITIONS});
 });

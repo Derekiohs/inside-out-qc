@@ -9,8 +9,8 @@ mock=r'''// Test fixture only; no real credentials or live data.
  var now=Date.now(), clients=[{id:'c-sample',name:'Example Customer',email:'example@example.invalid',phone:'555-0100',address:'Example neighborhood',createdAt:now,updatedAt:now,reviewRequestedAt:null,_version:'v1'}],leads=[],settings={link:'',_version:null};
  IOStore.init=function(){IOStore.mode='firebase';IOStore.user={uid:'test',role:'owner'};IOStore.jobsReady=true;return Promise.resolve();};
  IOStore.teamDirectory=()=>Promise.resolve([]);
- var inventory=[];
- IOStore.inventory={load:()=>Promise.resolve(clone({items:inventory,truncated:false})),save:r=>Promise.resolve().then(()=>{const id=r.id;const normalized=IOInventoryStore.normalize(r);update(inventory,{...normalized,id,updatedAt:new Date().toISOString()});return id;})};
+ var inventory=[],purchaseRows=[];
+ IOStore.inventory={load:()=>Promise.resolve(clone({items:inventory,truncated:false})),save:r=>Promise.resolve().then(()=>{const id=r.id;const normalized=IOInventoryStore.normalize(r);update(inventory,{...normalized,id,updatedAt:new Date().toISOString()});return id;}),loadPurchases:()=>Promise.resolve(clone({items:purchaseRows,truncated:false})),importPurchases:async rows=>{var imported=0;for(var r of rows){var id=await IOInventoryStore.purchaseId(r);if(!purchaseRows.some(x=>x.id===id)){purchaseRows.push({...r,id,status:'pending',_version:'p1'});imported++;}}return {imported,skipped:rows.length-imported};},review:async(p,status,v)=>{if(status==='verified'){await IOStore.inventory.save({...IOInventoryStore.reviewItem(p,v),id:'purchase_'+p.id});}var r=purchaseRows.find(x=>x.id===p.id);r.status=status;r.reviewNote=v.notes;}};
  function clone(x){return JSON.parse(JSON.stringify(x));}
  function update(a,r){var i=a.findIndex(x=>x.id===r.id);r._version='v'+Date.now();if(i<0)a.push(clone(r));else a[i]=clone(r);return Promise.resolve();}
  IOStore.crm={load:()=>Promise.resolve(clone({clients,leads,settings,truncated:false})),quickLead:(c,l)=>Promise.resolve().then(()=>{if(c)update(clients,c);return update(leads,l)}),createClient:r=>update(clients,r),saveClient:r=>update(clients,r),createLead:r=>update(leads,r),saveLead:r=>update(leads,r),stage:(r,stage)=>update(leads,{...r,stage}),reopen:r=>update(leads,{...r,stage:'qualified'}),archive:(r,archived)=>update(leads,{...r,archived}),saveReviewLink:link=>{settings={link,_version:'v1'};return Promise.resolve()},markReview:r=>update(clients,{...r,reviewRequestedAt:Date.now()})};
@@ -186,6 +186,45 @@ with sync_playwright() as p:
  page.locator('#inv-filter').wait_for()
  page.locator('#inv-filter').select_option('active')
  page.get_by_role('heading',name='Synthetic drill').wait_for()
+
+ # Purchase CSV flow with synthetic data only; supervisor cannot import.
+ page.get_by_role('button',name='Purchased tools · Pending verification').click()
+ page.get_by_text('No pending purchases.').wait_for()
+ assert page.get_by_role('button',name='Import purchase CSV').count()==0
+ page.evaluate("IOStore.user={uid:'test',role:'owner'};IOInventoryUI.reset();IO.boot()")
+ more.click()
+ overflow.locator('[data-view="inventory"]').click()
+ page.get_by_role('button',name='Purchased tools · Pending verification').click()
+ page.get_by_role('button',name='Import purchase CSV').click()
+ page.locator('#inv-csv').set_input_files({'name':'sample.csv','mimeType':'text/csv','buffer':b'item_name,barcode_or_model,category,historical_purchase_qty,unit,vendor,purchase_date,receipt_reference\nExample purchased drill,EX-PUR-01,power,5,kit,Example,2026-01-01,EX-1\nExample purchased shelf,EX-PUR-02,other,3,shelf,Example,2026-02-01,EX-2'})
+ page.get_by_text('2 purchase rows ready').wait_for()
+ page.get_by_role('button',name='Import for verification').click()
+ page.get_by_role('heading',name='Example purchased drill').wait_for()
+ assert page.locator('.inv-review-summary strong').all_text_contents()==['2','0']
+ page.evaluate("IOStore.user={uid:'supervisor',role:'supervisor'};IOInventoryUI.reset();IO.boot()")
+ more.click()
+ overflow.locator('[data-view="inventory"]').click()
+ page.get_by_role('button',name='Purchased tools · Pending verification').click()
+ page.get_by_role('heading',name='Example purchased drill').wait_for()
+ assert page.get_by_role('button',name='Import purchase CSV').count()==0
+ page.screenshot(path='/tmp/iohs-purchase-pending.png')
+ page.locator('[data-inv-purchase]').filter(has_text='Example purchased drill').get_by_role('button',name='Verify physical count').click()
+ assert page.locator('#inv-verifyTrailer').input_value()==''
+ page.locator('#inv-verifyTruck').fill('0')
+ page.locator('#inv-verifyTrailer').fill('2')
+ page.locator('#inv-verifyCondition').select_option('ready')
+ page.locator('#inv-verifyTrailerSpot').fill('Shelf A')
+ page.screenshot(path='/tmp/iohs-purchase-review.png')
+ page.get_by_role('button',name='Confirm and add to inventory').click()
+ page.get_by_role('heading',name='Example purchased shelf').wait_for()
+ assert page.locator('.inv-review-summary strong').all_text_contents()==['1','1']
+ page.get_by_role('button',name='Reviewed',exact=True).click()
+ page.get_by_role('heading',name='Example purchased drill').wait_for()
+ more.click()
+ overflow.locator('[data-view="inventory"]').click()
+ page.get_by_role('heading',name='Example purchased drill').wait_for()
+ assert page.locator('.inv-card').filter(has_text='Example purchased drill').locator('.inv-qty strong').all_text_contents()==['0','2']
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  page.evaluate("IOStore.user={uid:'field',role:'field'};IOInventoryUI.reset(); IO.boot()")
  assert page.locator('[data-view="inventory"]').count()==0
  page.evaluate("IO.go('inventory',{}, {root:true})")

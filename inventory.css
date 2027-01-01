@@ -28,3 +28,11 @@
   .inv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .inv-controls{grid-template-columns:180px minmax(0,1fr) 200px}
 }
+.inv-purchase-link{margin:12px 0}
+.inv-purchase-link .btn{min-height:48px}
+.inv-review-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+.inv-purchase-list{margin-top:12px}
+.inv-purchased{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:12px;margin:12px 0;background:#faf8f2;border:1px solid var(--line);border-radius:10px}
+.inv-purchased strong{font-size:25px;color:var(--orange-ink)}
+.inv-purchased .tiny{flex-basis:100%}
+.inv-purchase-list .btn{min-height:48px}

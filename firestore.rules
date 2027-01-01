@@ -8,6 +8,10 @@ rules_version = '2';
 // inventoryItems/{id}: bounded name/model/category/condition, nonnegative integer truck/trailer counts and minimums,
 // bounded storage spots/notes, archived boolean, immutable creator UID/createdAt, last editor UID/server updatedAt.
 // Active owner/supervisors manage company equipment; no client or personal data.
+// inventoryPurchases/{id}: immutable supplier, receipt/date, item/model/category, historical quantity/unit;
+// immutable productKey (normalized model hash); status pending/verified/not_found/already_recorded, reviewNote, inventoryId, reviewedBy;
+// creator/time immutable; authenticated owner imports; active owner/supervisor reviews once.
+// Only stock verified from a physical count is created, atomically with its purchase review.
 // Draft: validate in the emulator and review before deploying.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -356,6 +360,48 @@ service cloud.firestore {
         && crmExisting(request.resource.data) && request.resource.data.createdBy == resource.data.createdBy
         && ((!resource.data.archived && !request.resource.data.archived) || request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['archived','updatedBy','updatedAt']));
+      allow delete: if false;
+    }
+    function purchaseValid(d) {
+      let keys = ['name','model','category','vendor','date','receipt','purchasedQty','unit',
+        'productKey','status','reviewNote','inventoryId','reviewedBy','createdBy','updatedBy','createdAt','updatedAt'];
+      return d.keys().hasAll(keys) && d.keys().hasOnly(keys)
+        && crmText(d.name,120) && d.name.size() > 0 && crmText(d.model,100) && d.model.size() > 0
+        && d.category in ['power','hand','qc','safety','consumables','other']
+        && crmText(d.vendor,60) && d.vendor.size() > 0 && crmText(d.receipt,120) && d.receipt.size() > 0
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && inventoryQty(d.purchasedQty) && d.purchasedQty > 0 && crmText(d.unit,30) && d.unit.size() > 0
+        && d.productKey is string && d.productKey.matches('^m_[a-f0-9]{64}$')
+        && d.status in ['pending','verified','not_found','already_recorded']
+        && crmText(d.reviewNote,300) && crmText(d.inventoryId,128) && crmText(d.reviewedBy,128)
+        && crmText(d.createdBy,128) && d.createdBy.size() > 0
+        && crmText(d.updatedBy,128) && d.updatedBy == request.auth.uid && crmTimes(d);
+    }
+    function purchaseNew(d) {
+      return crmNew(d) && d.createdBy == request.auth.uid && d.status == 'pending'
+        && d.reviewNote == '' && d.inventoryId == '' && d.reviewedBy == '';
+    }
+    function purchaseVerifiedStock(d,id) {
+      let stockPath = /databases/$(database)/documents/inventoryItems/$(d.inventoryId);
+      let stock = getAfter(stockPath).data;
+      return d.inventoryId == 'purchase_' + d.productKey && !exists(stockPath)
+        && stock.name == d.name && stock.model == d.model && stock.category == d.category
+        && stock.createdBy == request.auth.uid && stock.createdAt == request.time
+        && stock.updatedAt == request.time && !stock.archived && stock.truckQty + stock.trailerQty > 0;
+    }
+    function purchaseReview(d,id) {
+      return crmExisting(d) && d.createdBy == resource.data.createdBy
+        && resource.data.status == 'pending' && d.reviewedBy == request.auth.uid
+        && d.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','inventoryId','reviewedBy','updatedBy','updatedAt'])
+        && ((d.status == 'verified' && purchaseVerifiedStock(d,id))
+          || (d.status in ['not_found','already_recorded'] && d.inventoryId == '' && d.reviewNote.size() > 0));
+    }
+    match /inventoryPurchases/{id} {
+      allow read: if inventoryManager();
+      allow create: if owner() && id.matches('^p_[a-f0-9]{64}$') && purchaseValid(request.resource.data)
+        && purchaseNew(request.resource.data);
+      allow update: if inventoryManager() && id.matches('^p_[a-f0-9]{64}$') && purchaseValid(request.resource.data)
+        && purchaseReview(request.resource.data,id);
       allow delete: if false;
     }
     // Everything else is denied by default. Comprehensive proof validation and append-only review history remain follow-up work.
